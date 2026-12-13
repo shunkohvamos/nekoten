@@ -6475,34 +6475,54 @@ function toonRamp() {
   _toonRamp.needsUpdate = true;
   return _toonRamp;
 }
+// Canvasテクスチャ共通仕上げ: sRGB＋最大異方性＋ミップマップ。
+// これを忘れると白く洗われて「低解像度」に見える（調査結果の最優先項目）
+var _maxAniso = 8;
+function finishTex(tex) {
+  if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = _maxAniso;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
 // ぬいぐるみの布地: 細かい織り目と毛羽の斑点を描いた near-white テクスチャ
 var _fabricTex = null;
 function fabricTexture() {
   if (_fabricTex) return _fabricTex;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 256;
+  cv.width = cv.height = 512;
   const ctx = cv.getContext("2d");
   ctx.fillStyle = "#fdfbf7";
-  ctx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 3) {
-    ctx.fillStyle = (y / 3) % 2 ? "rgba(120,90,80,0.055)" : "rgba(255,255,255,0.5)";
-    ctx.fillRect(0, y, 256, 1.4);
+  ctx.fillRect(0, 0, 512, 512);
+  // 細かい平織り（512pxで描いて拡大時のぼやけをなくす）
+  for (let y = 0; y < 512; y += 4) {
+    ctx.fillStyle = (y / 4) % 2 ? "rgba(120,90,80,0.06)" : "rgba(255,255,255,0.55)";
+    ctx.fillRect(0, y, 512, 2);
   }
-  for (let x = 0; x < 256; x += 3) {
-    ctx.fillStyle = (x / 3) % 2 ? "rgba(120,90,80,0.04)" : "rgba(255,255,255,0.35)";
-    ctx.fillRect(x, 0, 1.4, 256);
+  for (let x = 0; x < 512; x += 4) {
+    ctx.fillStyle = (x / 4) % 2 ? "rgba(120,90,80,0.045)" : "rgba(255,255,255,0.4)";
+    ctx.fillRect(x, 0, 2, 512);
   }
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 2600; i++) {
+  for (let i = 0; i < 9000; i++) {
     ctx.fillStyle = rnd() < 0.5 ? "rgba(110,80,70,0.07)" : "rgba(255,255,255,0.55)";
-    ctx.fillRect(rnd() * 256, rnd() * 256, 1.6, 1.6);
+    ctx.fillRect(rnd() * 512, rnd() * 512, 1.8, 1.8);
+  }
+  // 毛羽の短いストローク
+  ctx.lineCap = "round";
+  for (let i = 0; i < 1400; i++) {
+    const x = rnd() * 512, y = rnd() * 512, a = rnd() * Math.PI;
+    ctx.strokeStyle = rnd() < 0.5 ? "rgba(120,90,80,0.08)" : "rgba(255,255,255,0.5)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * 5, y + Math.sin(a) * 5); ctx.stroke();
   }
   _fabricTex = new THREE.CanvasTexture(cv);
   _fabricTex.wrapS = _fabricTex.wrapT = THREE.RepeatWrapping;
   _fabricTex.repeat.set(3, 3);
-  _fabricTex.anisotropy = 1;
-  if (THREE.SRGBColorSpace) _fabricTex.colorSpace = THREE.SRGBColorSpace;
+  finishTex(_fabricTex);
   return _fabricTex;
 }
 // フレネル・リムライトをトゥーン材質へ注入（輪郭が空から浮く）
@@ -6560,32 +6580,24 @@ function addOutline(mesh, scale = 1.05, color = 0x54303e) {
 }
 // 小パーツ群を1ドローに統合（頂点カラー）。目・ひげ・縞など細部の描画数を削る
 function mergeProp(o) {
+  // 背景小物はマテリアル別に分けず、頂点カラーの1メッシュに統合する
+  // （浮島9ドロー→1ドロー。描画数をモバイル目安に寄せる）
   o.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(o.matrixWorld).invert();
-  const groups = new Map();
-  const meshes = [];
-  o.traverse((n) => { if (n.isMesh) meshes.push(n); });
-  for (const mesh of meshes) {
-    const m = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
-    if (!groups.has(mesh.material.uuid)) {
-      groups.set(mesh.material.uuid, { material: mesh.material, parts: [] });
-    }
-    groups.get(mesh.material.uuid).parts.push({
-      geo: mesh.geometry,
-      color: mesh.material.color ? mesh.material.color.getHex() : 0xffffff,
-      matrix: m
+  const parts = [];
+  o.traverse((n) => {
+    if (!n.isMesh) return;
+    parts.push({
+      geo: n.geometry,
+      color: n.material.color ? n.material.color.getHex() : 0xffffff,
+      matrix: new THREE.Matrix4().multiplyMatrices(inv, n.matrixWorld)
     });
-  }
+  });
   o.clear();
-  for (const g of groups.values()) {
-    const material = g.material.clone();
-    material.vertexColors = true;
-    if (material.color) material.color.set(0xffffff);
-    const merged = mergeParts(g.parts, material);
-    merged.castShadow = false;
-    merged.receiveShadow = false;
-    o.add(merged);
-  }
+  const material = addRim(new THREE.MeshToonMaterial({
+    vertexColors: true, gradientMap: toonRamp(), map: fabricTexture() }), 0.24);
+  const merged = mergePartsIndexed(parts, material);
+  o.add(merged);
   return o;
 }
 function mergeParts(parts, material) {
@@ -6625,10 +6637,77 @@ function mergeParts(parts, material) {
   mesh.receiveShadow = false;
   return mesh;
 }
+// 小パーツ群をインデックス保持で1ドローに統合（背景の雲・浮島の飾り用。
+// 非インデックス化するmergePartsより頂点数が少なく、高セグメントでも軽い）
+function mergePartsIndexed(parts, material) {
+  let vTotal = 0, iTotal = 0;
+  const prepared = parts.map((p) => {
+    const idx = p.geo.index;
+    vTotal += p.geo.attributes.position.count;
+    iTotal += idx ? idx.count : p.geo.attributes.position.count;
+    return { g: p.geo, idx, matrix: p.matrix, color: new THREE.Color(p.color) };
+  });
+  const pos = new Float32Array(vTotal * 3);
+  const nor = new Float32Array(vTotal * 3);
+  const col = new Float32Array(vTotal * 3);
+  const uv = new Float32Array(vTotal * 2);
+  const index = new Uint32Array(iTotal);
+  let off = 0, iOff = 0;
+  const nm = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  for (const { g, idx, matrix, color } of prepared) {
+    nm.getNormalMatrix(matrix);
+    const pa = g.attributes.position, na = g.attributes.normal, ua = g.attributes.uv;
+    for (let i = 0; i < pa.count; i++) {
+      v.fromBufferAttribute(pa, i).applyMatrix4(matrix);
+      pos.set([v.x, v.y, v.z], (off + i) * 3);
+      v.fromBufferAttribute(na, i).applyMatrix3(nm).normalize();
+      nor.set([v.x, v.y, v.z], (off + i) * 3);
+      col.set([color.r, color.g, color.b], (off + i) * 3);
+      if (ua) uv.set([ua.getX(i), ua.getY(i)], (off + i) * 2);
+    }
+    if (idx) {
+      for (let i = 0; i < idx.count; i++) index[iOff + i] = off + idx.getX(i);
+      iOff += idx.count;
+    } else {
+      for (let i = 0; i < pa.count; i++) index[iOff + i] = off + i;
+      iOff += pa.count;
+    }
+    off += pa.count;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+var _toonVertexMat = null;
+function toonVertexMat() {
+  if (!_toonVertexMat)
+    _toonVertexMat = addRim(new THREE.MeshToonMaterial({
+      vertexColors: true, gradientMap: toonRamp() }), 0.22);
+  return _toonVertexMat;
+}
 var _unitSphere = null;
 function unitSphere() {
-  if (!_unitSphere) _unitSphere = new THREE.SphereGeometry(1, 14, 10);
+  if (!_unitSphere) _unitSphere = new THREE.SphereGeometry(1, 18, 12);
   return _unitSphere;
+}
+// 小物用の低ポリ球（花・石・目など小さいパーツはこれで十分なめらか）
+var _lowSphere = null;
+function lowSphere() {
+  if (!_lowSphere) _lowSphere = new THREE.SphereGeometry(1, 10, 8);
+  return _lowSphere;
+}
+var _midSphere = null;
+function midSphere() {
+  if (!_midSphere) _midSphere = new THREE.SphereGeometry(1, 14, 10);
+  return _midSphere;
 }
 function partMatrix(x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
   const m = new THREE.Matrix4();
@@ -6660,15 +6739,17 @@ var _glowTex = null;
 function glowTexture() {
   if (_glowTex) return _glowTex;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 128;
+  cv.width = cv.height = 256;
   const ctx = cv.getContext("2d");
-  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  const grad = ctx.createRadialGradient(128, 128, 2, 128, 128, 126);
   grad.addColorStop(0, "rgba(255,255,255,1)");
-  grad.addColorStop(0.35, "rgba(255,240,200,0.55)");
+  grad.addColorStop(0.25, "rgba(255,244,214,0.72)");
+  grad.addColorStop(0.55, "rgba(255,240,200,0.32)");
+  grad.addColorStop(0.82, "rgba(255,240,200,0.1)");
   grad.addColorStop(1, "rgba(255,240,200,0)");
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
-  _glowTex = new THREE.CanvasTexture(cv);
+  ctx.fillRect(0, 0, 256, 256);
+  _glowTex = finishTex(new THREE.CanvasTexture(cv));
   return _glowTex;
 }
 // 自分の猫マーカー: 金の逆三角＋白フチ＋光の柱＋グロー
@@ -6748,13 +6829,13 @@ function box(w, h, d, color, x = 0, y = 0, z = 0) {
   return m;
 }
 function ball(r, color, x = 0, y = 0, z = 0) {
-  const g = cachedGeo("ball" + r, () => new THREE.SphereGeometry(r, 16, 12));
+  const g = cachedGeo("ball" + r, () => new THREE.SphereGeometry(r, 20, 14));
   const m = new THREE.Mesh(g, mat(color));
   m.position.set(x, y, z);
   m.castShadow = true;
   return m;
 }
-function cone(r, h, color, x = 0, y = 0, z = 0, seg = 14) {
+function cone(r, h, color, x = 0, y = 0, z = 0, seg = 20) {
   const g = cachedGeo("cone" + r + "," + h + "," + seg, () => new THREE.ConeGeometry(r, h, seg));
   const m = new THREE.Mesh(g, mat(color));
   m.position.set(x, y, z);
@@ -7555,41 +7636,61 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
 // 下から上へ積み、法線を滑らかにして「クッションの膨らみ」にする。
 // capTop=true で上面をドーム状に閉じ、平面UV（肉球テクスチャ用）を張る。
 function hexProfileGeometry(radius, profile, capTop = false, dome = 0) {
+  // 周方向を分割し、角を丸めた六角形（クッションの膨らみ）にする。
+  // 辺の中央は少し膨らみ、角はなめらかに回る（タイル数が多いので
+  // 分割数は見た目と頂点数のバランスで18、ソフトウェア描画では12）
+  const SEG = SOFTWARE_GL ? 12 : 18;
   const positions = [], uvs = [], indices = [];
   const ringStart = [];
-  profile.forEach(([rf, y], ri) => {
+  const ringPoint = (rf, y, k, shrink = 1) => {
+    const a = k / SEG * Math.PI * 2;
+    const sector = ((a % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3);
+    const hexR = Math.cos(Math.PI / 6) / Math.cos(sector - Math.PI / 6);
+    const rr = radius * rf * shrink * (0.235 + 0.765 * hexR);
+    return [Math.sin(a) * rr, y, Math.cos(a) * rr];
+  };
+  const addRing = (rf, y, shrink = 1) => {
     ringStart.push(positions.length / 3);
-    for (let k = 0; k < 6; k++) {
-      const a = k / 6 * Math.PI * 2;
-      const x = Math.sin(a) * radius * rf, z = Math.cos(a) * radius * rf;
-      positions.push(x, y, z);
+    for (let k = 0; k < SEG; k++) {
+      const [x, yy, z] = ringPoint(rf, y, k, shrink);
+      positions.push(x, yy, z);
       uvs.push(0.5 + x / (radius * 2.1), 0.5 + z / (radius * 2.1));
     }
-  });
-  for (let ri = 0; ri < profile.length - 1; ri++) {
-    for (let k = 0; k < 6; k++) {
-      const k2 = (k + 1) % 6;
+  };
+  const stitch = (ri, flip = false) => {
+    for (let k = 0; k < SEG; k++) {
+      const k2 = (k + 1) % SEG;
       const a = ringStart[ri] + k, b = ringStart[ri] + k2;
       const c = ringStart[ri + 1] + k, d = ringStart[ri + 1] + k2;
-      indices.push(a, b, c, b, d, c);
+      if (flip) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
     }
-  }
+  };
+  profile.forEach(([rf, y]) => addRing(rf, y));
+  for (let ri = 0; ri < profile.length - 1; ri++) stitch(ri);
   if (capTop) {
-    const topY = profile[profile.length - 1][1];
+    const [topRf, topY] = profile[profile.length - 1];
+    // 上面ドームを中間リングでなめらかに閉じる
+    const capBase = ringStart.length - 1;
+    for (const shrink of [0.52]) {
+      addRing(topRf, topY + dome * (1 - shrink * shrink), shrink);
+      stitch(ringStart.length - 2);
+    }
     const centerIdx = positions.length / 3;
     positions.push(0, topY + dome, 0);
     uvs.push(0.5, 0.5);
     const last = ringStart[ringStart.length - 1];
-    for (let k = 0; k < 6; k++) {
-      indices.push(last + k, last + (k + 1) % 6, centerIdx);
-    }
+    for (let k = 0; k < SEG; k++)
+      indices.push(last + k, last + (k + 1) % SEG, centerIdx);
+    void capBase;
     // 底面も閉じる（落下中に裏が見える）
-    const botIdx = positions.length / 3;
-    positions.push(0, profile[0][1] - 0.02, 0);
+    const [botRf, botY] = profile[0];
+    const botCenter = positions.length / 3;
+    positions.push(0, botY - 0.03, 0);
     uvs.push(0.5, 0.5);
-    for (let k = 0; k < 6; k++) {
-      indices.push(ringStart[0] + k, botIdx, ringStart[0] + (k + 1) % 6);
-    }
+    void botRf;
+    for (let k = 0; k < SEG; k++)
+      indices.push(ringStart[0] + k, botCenter, ringStart[0] + (k + 1) % SEG);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -7598,74 +7699,784 @@ function hexProfileGeometry(radius, profile, capTop = false, dome = 0) {
   geo.computeVertexNormals();
   return geo;
 }
-// 雲スプライト用テクスチャ: 柔らかい塊を重ね、底を平らに、下面に桃色の陰
-var _cloudTex = null;
-function cloudTexture() {
-  if (_cloudTex) return _cloudTex;
-  const cv = document.createElement("canvas");
-  cv.width = 512; cv.height = 256;
-  const ctx = cv.getContext("2d");
-  let seed = 31;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const puff = (x, y, r, inner, outer) => {
-    const g = ctx.createRadialGradient(x, y - r * 0.25, r * 0.1, x, y, r);
-    g.addColorStop(0, inner);
-    g.addColorStop(0.72, outer);
-    g.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-  };
-  // 下面の陰（桃〜藤色）を先に敷く
-  for (let i = 0; i < 16; i++) {
-    const t = i / 15;
-    puff(70 + t * 372 + (rnd() - 0.5) * 26, 168 - Math.sin(t * Math.PI) * 26,
-      52 + Math.sin(t * Math.PI) * 46, "rgba(255,205,226,0.85)", "rgba(214,196,240,0.35)");
-  }
-  // 白い本体
-  for (let i = 0; i < 22; i++) {
-    const t = i / 21;
-    const lift = Math.sin(t * Math.PI);
-    puff(62 + t * 388 + (rnd() - 0.5) * 30, 152 - lift * 58 + (rnd() - 0.5) * 16,
-      40 + lift * 52 + rnd() * 18, "rgba(255,255,255,0.98)", "rgba(240,248,255,0.55)");
-  }
-  // 底を平らに切り取る
-  ctx.globalCompositeOperation = "destination-out";
-  const cut = ctx.createLinearGradient(0, 178, 0, 216);
-  cut.addColorStop(0, "rgba(0,0,0,0)");
-  cut.addColorStop(1, "rgba(0,0,0,1)");
-  ctx.fillStyle = cut;
-  ctx.fillRect(0, 178, 512, 78);
-  ctx.globalCompositeOperation = "source-over";
-  _cloudTex = new THREE.CanvasTexture(cv);
-  if (THREE.SRGBColorSpace) _cloudTex.colorSpace = THREE.SRGBColorSpace;
-  return _cloudTex;
+// 雲スプライト用テクスチャ: 1024x512で3種描く。塊ごとの陰影・上面の
+// ハイライト弧・下面の藤色の影まで描き込み、大きく引き伸ばしても
+// 輪郭と立体感がぼやけないようにする
+var _cloudTexes = null;
+function cloudTextures() {
+  if (_cloudTexes) return _cloudTexes;
+  _cloudTexes = [31, 733, 2917].map((seed0) => {
+    const cv = document.createElement("canvas");
+    cv.width = 1024; cv.height = 512;
+    const ctx = cv.getContext("2d");
+    let seed = seed0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    // 塊の配置: 下段の大きな塊＋上段の盛り上がり＋小さな子雲
+    const puffs = [];
+    const baseN = 9;
+    for (let i = 0; i < baseN; i++) {
+      const t = i / (baseN - 1);
+      const lift = Math.sin(t * Math.PI);
+      puffs.push({ x: 120 + t * 784 + (rnd() - 0.5) * 44,
+        y: 336 - lift * 66 + (rnd() - 0.5) * 22,
+        r: 88 + lift * 74 + rnd() * 30 });
+    }
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const lift = Math.sin(t * Math.PI);
+      puffs.push({ x: 210 + t * 604 + (rnd() - 0.5) * 52,
+        y: 268 - lift * 96 + (rnd() - 0.5) * 26,
+        r: 62 + lift * 62 + rnd() * 26 });
+    }
+    for (let i = 0; i < 10; i++) {
+      const t = rnd();
+      puffs.push({ x: 140 + t * 744, y: 300 - Math.sin(t * Math.PI) * 120 + (rnd() - 0.5) * 60,
+        r: 30 + rnd() * 38 });
+    }
+    const puffFill = (x, y, r, inner, mid, outer) => {
+      const g = ctx.createRadialGradient(x - r * 0.22, y - r * 0.34, r * 0.08, x, y, r);
+      g.addColorStop(0, inner);
+      g.addColorStop(0.62, mid);
+      g.addColorStop(0.88, outer);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    };
+    // 1) 下面の影（藤〜桃）を少し下げて敷く
+    for (const pf of puffs)
+      puffFill(pf.x, pf.y + pf.r * 0.34, pf.r * 1.02,
+        "rgba(206,186,238,0.9)", "rgba(226,198,242,0.62)", "rgba(240,214,246,0.22)");
+    // 2) 本体（白〜薄青）
+    for (const pf of puffs)
+      puffFill(pf.x, pf.y, pf.r,
+        "rgba(255,255,255,0.99)", "rgba(246,250,255,0.94)", "rgba(226,238,252,0.5)");
+    // 3) 塊ごとの上面ハイライトと右側の暖色リム
+    ctx.lineCap = "round";
+    for (const pf of puffs) {
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = Math.max(3, pf.r * 0.09);
+      ctx.beginPath();
+      ctx.arc(pf.x, pf.y, pf.r * 0.78, Math.PI * 1.12, Math.PI * 1.72);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,214,228,0.55)";
+      ctx.lineWidth = Math.max(2, pf.r * 0.06);
+      ctx.beginPath();
+      ctx.arc(pf.x, pf.y, pf.r * 0.84, Math.PI * 1.72, Math.PI * 2.02);
+      ctx.stroke();
+      // 塊の境目の柔らかい影
+      ctx.strokeStyle = "rgba(168,178,226,0.28)";
+      ctx.lineWidth = Math.max(2, pf.r * 0.07);
+      ctx.beginPath();
+      ctx.arc(pf.x, pf.y + pf.r * 0.1, pf.r * 0.8, Math.PI * 0.18, Math.PI * 0.82);
+      ctx.stroke();
+    }
+    // 4) 底を平らに切り取り、切り口に桃色を残す
+    ctx.globalCompositeOperation = "destination-out";
+    const cut = ctx.createLinearGradient(0, 392, 0, 452);
+    cut.addColorStop(0, "rgba(0,0,0,0)");
+    cut.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.fillStyle = cut;
+    ctx.fillRect(0, 392, 1024, 120);
+    ctx.globalCompositeOperation = "source-atop";
+    const warm = ctx.createLinearGradient(0, 300, 0, 440);
+    warm.addColorStop(0, "rgba(255,196,222,0)");
+    warm.addColorStop(1, "rgba(255,178,214,0.42)");
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 300, 1024, 140);
+    const sunSide = ctx.createLinearGradient(560, 0, 1024, 0);
+    sunSide.addColorStop(0, "rgba(255,226,178,0)");
+    sunSide.addColorStop(1, "rgba(255,226,178,0.3)");
+    ctx.fillStyle = sunSide;
+    ctx.fillRect(0, 0, 1024, 512);
+    ctx.globalCompositeOperation = "source-over";
+    const tex = finishTex(new THREE.CanvasTexture(cv));
+    return tex;
+  });
+  return _cloudTexes;
 }
+function cloudTexture() { return cloudTextures()[0]; }
 // 星型パーティクル用テクスチャ
 var _starTex = null;
 function starTexture() {
   if (_starTex) return _starTex;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 96;
+  cv.width = cv.height = 192;
   const ctx = cv.getContext("2d");
-  ctx.translate(48, 48);
+  ctx.translate(96, 96);
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 62);
+  g.addColorStop(0, "rgba(255,255,255,0.95)");
+  g.addColorStop(0.5, "rgba(255,240,200,0.4)");
+  g.addColorStop(1, "rgba(255,240,200,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, 62, 0, 7); ctx.fill();
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
   for (let k = 0; k < 8; k++) {
     const a = k / 8 * Math.PI * 2 - Math.PI / 2;
-    const r = k % 2 ? 13 : 42;
+    const r = k % 2 ? 24 : 86;
     const x = Math.cos(a) * r, y = Math.sin(a) * r;
     if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
   ctx.closePath();
   ctx.fill();
-  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 30);
-  g.addColorStop(0, "rgba(255,255,255,0.9)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(0, 0, 30, 0, 7); ctx.fill();
-  _starTex = new THREE.CanvasTexture(cv);
+  _starTex = finishTex(new THREE.CanvasTexture(cv));
   return _starTex;
 }
+// 花びらテクスチャ（漂う桜の花びら用）
+var _petalTex = null;
+function petalTexture() {
+  if (_petalTex) return _petalTex;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext("2d");
+  ctx.translate(64, 64);
+  ctx.rotate(-0.6);
+  const g = ctx.createLinearGradient(0, -52, 0, 52);
+  g.addColorStop(0, "#fff0f6");
+  g.addColorStop(0.55, "#ffc2da");
+  g.addColorStop(1, "#ff8fb5");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, 52);
+  ctx.bezierCurveTo(-40, 26, -38, -30, -12, -48);
+  ctx.quadraticCurveTo(0, -36, 12, -48);
+  ctx.bezierCurveTo(38, -30, 40, 26, 0, 52);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(214,90,140,0.45)";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, 46); ctx.quadraticCurveTo(3, 0, 0, -34); ctx.stroke();
+  _petalTex = finishTex(new THREE.CanvasTexture(cv));
+  return _petalTex;
+}
+// 遠くの鳥のシルエット（かもめ型）
+var _birdTex = null;
+function birdSilhouetteTexture() {
+  if (_birdTex) return _birdTex;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 256;
+  const ctx = cv.getContext("2d");
+  ctx.translate(0, 64);
+  ctx.strokeStyle = "rgba(58,84,140,0.92)";
+  ctx.lineCap = "round";
+  ctx.lineWidth = 13;
+  ctx.beginPath();
+  ctx.moveTo(14, 84);
+  ctx.quadraticCurveTo(66, 30, 124, 66);
+  ctx.quadraticCurveTo(182, 30, 242, 84);
+  ctx.stroke();
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = "rgba(58,84,140,0.55)";
+  ctx.beginPath();
+  ctx.moveTo(30, 96);
+  ctx.quadraticCurveTo(76, 52, 124, 80);
+  ctx.quadraticCurveTo(172, 52, 226, 96);
+  ctx.stroke();
+  _birdTex = finishTex(new THREE.CanvasTexture(cv));
+  return _birdTex;
+}
+// 泡テクスチャ（金の魚の泡の軌跡）
+var _bubbleTex = null;
+function bubbleTexture() {
+  if (_bubbleTex) return _bubbleTex;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext("2d");
+  const g = ctx.createRadialGradient(48, 44, 4, 64, 64, 56);
+  g.addColorStop(0, "rgba(255,255,255,0.1)");
+  g.addColorStop(0.78, "rgba(210,240,255,0.14)");
+  g.addColorStop(0.95, "rgba(255,255,255,0.75)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(64, 64, 56, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.beginPath(); ctx.ellipse(44, 40, 13, 8, -0.7, 0, 7); ctx.fill();
+  _bubbleTex = finishTex(new THREE.CanvasTexture(cv));
+  return _bubbleTex;
+}
+// 滝テクスチャ（縦縞を流してアニメーション）
+var _waterfallTex = null;
+function waterfallTexture() {
+  if (_waterfallTex) return _waterfallTex;
+  const cv = document.createElement("canvas");
+  cv.width = 256; cv.height = 512;
+  const ctx = cv.getContext("2d");
+  let seed = 53;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const base = ctx.createLinearGradient(0, 0, 256, 0);
+  base.addColorStop(0, "rgba(160,224,250,0)");
+  base.addColorStop(0.18, "rgba(170,230,252,0.55)");
+  base.addColorStop(0.5, "rgba(225,248,255,0.8)");
+  base.addColorStop(0.82, "rgba(170,230,252,0.55)");
+  base.addColorStop(1, "rgba(160,224,250,0)");
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 256, 512);
+  ctx.lineCap = "round";
+  for (let i = 0; i < 90; i++) {
+    const x = 18 + rnd() * 220;
+    const y = rnd() * 512, len = 40 + rnd() * 130;
+    ctx.strokeStyle = "rgba(255,255,255," + (0.35 + rnd() * 0.55) + ")";
+    ctx.lineWidth = 1.6 + rnd() * 3.4;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + (rnd() - 0.5) * 8, y + len / 2, x, y + len);
+    ctx.stroke();
+    // 上下に折り返して継ぎ目をなくす
+    ctx.beginPath(); ctx.moveTo(x, y - 512);
+    ctx.quadraticCurveTo(x, y - 512 + len / 2, x, y - 512 + len);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 260; i++) {
+    ctx.fillStyle = "rgba(255,255,255," + (0.3 + rnd() * 0.6) + ")";
+    ctx.beginPath();
+    ctx.arc(14 + rnd() * 228, rnd() * 512, 1 + rnd() * 2.6, 0, 7);
+    ctx.fill();
+  }
+  _waterfallTex = finishTex(new THREE.CanvasTexture(cv));
+  _waterfallTex.wrapS = _waterfallTex.wrapT = THREE.RepeatWrapping;
+  _waterfallTex.repeat.set(1, 2);
+  return _waterfallTex;
+}
+// 遠景の浮島群（1メッシュに統合）。家・灯台・木まで入れて奥行きを作る
+function makeFarIslands() {
+  const parts = [];
+  const coneGeo = cachedGeo("farRock", () => new THREE.ConeGeometry(1, 1.7, 9));
+  const discGeo = cachedGeo("farTop", () => new THREE.CylinderGeometry(1, 0.82, 0.24, 24));
+  const trunkGeo = cachedGeo("farTrunk", () => new THREE.CylinderGeometry(0.09, 0.13, 0.7, 8));
+  const boxGeo = cachedGeo("farBox", () => new THREE.BoxGeometry(1, 1, 1));
+  const roofGeo = cachedGeo("farRoof", () => new THREE.ConeGeometry(1, 1, 4));
+  const spots = [
+    [-118, -16, -128, 13, 0], [96, -26, -142, 15, 1], [-52, 2, -158, 11, 2],
+    [150, -8, -78, 12, 0], [-158, -30, -60, 14, 1], [138, -38, 42, 13, 2],
+    [-142, -12, 74, 11, 0], [58, -46, -150, 16, 1], [-96, -52, -108, 12, 2],
+    [168, -22, -8, 10, 0], [-172, -44, 6, 15, 1], [24, -6, -172, 12, 2]
+  ];
+  const leafCols = [0x5dbb72, 0xffa8c8, 0x7ed6a5, 0xffc2d8];
+  spots.forEach(([x, y, z, s, kind], i) => {
+    parts.push({ geo: coneGeo, color: i % 2 ? 0xa9836b : 0x9a7a8e,
+      matrix: partMatrix(x, y - s * 0.72, z, s * 0.92, s * 0.85, s * 0.92, Math.PI, i * 0.7, 0) });
+    parts.push({ geo: discGeo, color: 0x69bd7d,
+      matrix: partMatrix(x, y, z, s, s, s) });
+    parts.push({ geo: discGeo, color: 0x8fd694,
+      matrix: partMatrix(x, y + s * 0.1, z, s * 0.86, s * 0.5, s * 0.86) });
+    // 木
+    const tx = x - s * 0.34, tz = z - s * 0.2;
+    parts.push({ geo: trunkGeo, color: 0x8a5a3a,
+      matrix: partMatrix(tx, y + s * 0.42, tz, s, s, s) });
+    parts.push({ geo: midSphere(), color: leafCols[i % 4],
+      matrix: partMatrix(tx, y + s * 0.95, tz, s * 0.42, s * 0.38, s * 0.42) });
+    parts.push({ geo: midSphere(), color: leafCols[(i + 1) % 4],
+      matrix: partMatrix(tx + s * 0.3, y + s * 0.72, tz + s * 0.14, s * 0.28, s * 0.25, s * 0.28) });
+    if (kind === 0) { // 家
+      const hx = x + s * 0.36, hz = z + s * 0.24;
+      parts.push({ geo: boxGeo, color: 0xfff3e0,
+        matrix: partMatrix(hx, y + s * 0.36, hz, s * 0.5, s * 0.42, s * 0.44, 0, i * 0.8, 0) });
+      parts.push({ geo: roofGeo, color: 0xe85d75,
+        matrix: partMatrix(hx, y + s * 0.74, hz, s * 0.46, s * 0.36, s * 0.46, 0, i * 0.8 + Math.PI / 4, 0) });
+    } else if (kind === 1) { // 灯台
+      const hx = x + s * 0.3, hz = z + s * 0.18;
+      for (let k = 0; k < 4; k++)
+        parts.push({ geo: discGeo, color: k % 2 ? 0xff8fb5 : 0xffffff,
+          matrix: partMatrix(hx, y + s * (0.24 + k * 0.2), hz, s * 0.17, s * 0.85, s * 0.17) });
+      parts.push({ geo: midSphere(), color: 0xffe9a8,
+        matrix: partMatrix(hx, y + s * 1.12, hz, s * 0.13, s * 0.13, s * 0.13) });
+      parts.push({ geo: roofGeo, color: 0xd94f6b,
+        matrix: partMatrix(hx, y + s * 1.32, hz, s * 0.2, s * 0.22, s * 0.2) });
+    } else { // 肉球の塔
+      const hx = x + s * 0.32, hz = z + s * 0.2;
+      parts.push({ geo: discGeo, color: 0xffe8d6,
+        matrix: partMatrix(hx, y + s * 0.5, hz, s * 0.3, s * 4.2, s * 0.3) });
+      parts.push({ geo: roofGeo, color: 0x7a9fe8,
+        matrix: partMatrix(hx, y + s * 1.18, hz, s * 0.42, s * 0.5, s * 0.42) });
+      parts.push({ geo: midSphere(), color: 0xffc93c,
+        matrix: partMatrix(hx, y + s * 1.52, hz, s * 0.09, s * 0.09, s * 0.09) });
+    }
+  });
+  const mesh = mergePartsIndexed(parts, toonVertexMat());
+  mesh.frustumCulled = false;
+  return mesh;
+}
+// 三角旗のガーランド（2点間をたるませて張る）
+function makeBunting(a, b, sag = 2.4) {
+  const group = new THREE.Group();
+  const mid = a.clone().lerp(b, 0.5); mid.y -= sag;
+  const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+  const rope = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.03, 5),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }));
+  group.add(rope);
+  const cols = [0xff5d8f, 0xffc93c, 0x63d6b8, 0x8fa8f5, 0xff8fb5, 0xffffff];
+  const pos = [], col = [], nor = [];
+  const c = new THREE.Color();
+  const N = 13;
+  for (let i = 0; i < N; i++) {
+    const t0 = (i + 0.12) / N, t1 = (i + 0.88) / N;
+    const p0 = curve.getPoint(t0), p1 = curve.getPoint(t1);
+    const apex = p0.clone().lerp(p1, 0.5); apex.y -= 0.72;
+    pos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, apex.x, apex.y, apex.z);
+    c.set(cols[i % cols.length]);
+    for (let k = 0; k < 3; k++) { col.push(c.r, c.g, c.b); nor.push(0, 0, 1); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  const flags = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.DoubleSide }));
+  group.add(flags);
+  return group;
+}
+// 遠景シルエット円筒用テクスチャ: 2048x512シームレス。
+// 山並み2列＋木・家・灯台・肉球塔のランドマークを描き、フォグで溶かす
+var _farRingTex = null;
+function farRingTexture() {
+  if (_farRingTex) return _farRingTex;
+  const W = 2048, H = 512;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d");
+  let seed = 197;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // 周期関数で作る山並み（継ぎ目なし）
+  const ridge = (base, amps) => (x) => {
+    let y = base;
+    for (const [freq, amp, phase] of amps)
+      y -= Math.abs(Math.sin(x / W * Math.PI * 2 * freq + phase)) * amp;
+    return y;
+  };
+  const farRidge = ridge(430, [[3, 120, 0.4], [7, 70, 1.7], [13, 34, 4.1], [29, 14, 2.2]]);
+  const nearRidge = ridge(486, [[2, 92, 2.6], [5, 58, 0.9], [11, 30, 3.3], [23, 13, 5.1]]);
+  const drawRidge = (fn, top, bottom) => {
+    const g = ctx.createLinearGradient(0, 140, 0, H);
+    g.addColorStop(0, top);
+    g.addColorStop(1, bottom);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) ctx.lineTo(x, fn(x));
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+    // 稜線のハイライト
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 8) {
+      const y = fn(x);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+  drawRidge(farRidge, "#a9c6ee", "#c3b2e8");
+  // 遠い山の雪帽子と滝
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * W, y = farRidge(x);
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.beginPath();
+    ctx.moveTo(x - 16, y + 20); ctx.lineTo(x, y - 2); ctx.lineTo(x + 16, y + 20);
+    ctx.quadraticCurveTo(x, y + 10, x - 16, y + 20);
+    ctx.fill();
+    if (i % 4 === 0) {
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(x, y + 16);
+      ctx.quadraticCurveTo(x + 6, y + 70, x - 2, y + 128); ctx.stroke();
+    }
+  }
+  drawRidge(nearRidge, "#7fa8dd", "#9a86d8");
+  // 近い稜線の木・家・窓明かり（左右に折り返して継ぎ目を消す）
+  const wrapDraw = (x, fn) => { fn(x - W); fn(x); fn(x + W); };
+  for (let i = 0; i < 130; i++) {
+    const x = rnd() * W;
+    const y = nearRidge(x) + 8 + rnd() * 46;
+    const h = 13 + rnd() * 17;
+    wrapDraw(x, (xx) => {
+      ctx.fillStyle = i % 5 === 0 ? "#e8a8c8" : "#5f96c4";
+      ctx.beginPath();
+      ctx.moveTo(xx - h * 0.34, y); ctx.lineTo(xx, y - h); ctx.lineTo(xx + h * 0.34, y);
+      ctx.closePath(); ctx.fill();
+    });
+  }
+  for (let i = 0; i < 34; i++) {
+    const x = rnd() * W;
+    const y = nearRidge(x) + 26 + rnd() * 60;
+    wrapDraw(x, (xx) => {
+      ctx.fillStyle = "#eef4ff";
+      ctx.fillRect(xx - 9, y - 12, 18, 14);
+      ctx.fillStyle = i % 3 ? "#e88bb0" : "#7a9fe8";
+      ctx.beginPath();
+      ctx.moveTo(xx - 12, y - 12); ctx.lineTo(xx, y - 24); ctx.lineTo(xx + 12, y - 12);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillRect(xx - 4, y - 8, 3.4, 4.4);
+      ctx.fillRect(xx + 2, y - 8, 3.4, 4.4);
+    });
+  }
+  // ランドマーク: 灯台と肉球塔
+  const lighthouse = (x) => {
+    const y = nearRidge(x);
+    wrapDraw(x, (xx) => {
+      for (let k = 0; k < 5; k++) {
+        ctx.fillStyle = k % 2 ? "#ff8fb5" : "#ffffff";
+        ctx.fillRect(xx - 11 + k * 0.8, y - 18 - k * 17, 22 - k * 1.6, 17);
+      }
+      ctx.fillStyle = "#54607e";
+      ctx.fillRect(xx - 13, y - 108, 26, 7);
+      ctx.fillStyle = "#fff0b8";
+      ctx.beginPath(); ctx.arc(xx, y - 116, 9, 0, 7); ctx.fill();
+      ctx.fillStyle = "#d94f6b";
+      ctx.beginPath();
+      ctx.moveTo(xx - 13, y - 122); ctx.lineTo(xx, y - 142); ctx.lineTo(xx + 13, y - 122);
+      ctx.closePath(); ctx.fill();
+      const glow = ctx.createRadialGradient(xx, y - 116, 2, xx, y - 116, 52);
+      glow.addColorStop(0, "rgba(255,233,168,0.75)");
+      glow.addColorStop(1, "rgba(255,233,168,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(xx, y - 116, 52, 0, 7); ctx.fill();
+    });
+  };
+  const pawTower = (x) => {
+    const y = nearRidge(x);
+    wrapDraw(x, (xx) => {
+      ctx.fillStyle = "#ffe8d6";
+      ctx.fillRect(xx - 17, y - 86, 34, 88);
+      ctx.fillStyle = "#7a9fe8";
+      ctx.beginPath();
+      ctx.moveTo(xx - 24, y - 86); ctx.lineTo(xx, y - 128); ctx.lineTo(xx + 24, y - 86);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#ffc93c";
+      ctx.beginPath(); ctx.arc(xx, y - 134, 6, 0, 7); ctx.fill();
+      ctx.fillStyle = "#ff8fb5";
+      ctx.beginPath(); ctx.ellipse(xx, y - 44, 9, 7.4, 0, 0, 7); ctx.fill();
+      for (const [dx, dy] of [[-11, -58], [-4, -63], [4, -63], [11, -58]]) {
+        ctx.beginPath(); ctx.ellipse(xx + dx, y + dy, 3.6, 4.6, 0, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillRect(xx - 4, y - 24, 8, 12);
+    });
+  };
+  lighthouse(330);
+  pawTower(1420);
+  lighthouse(1780);
+  _farRingTex = finishTex(new THREE.CanvasTexture(cv));
+  _farRingTex.wrapS = THREE.RepeatWrapping;
+  return _farRingTex;
+}
+// 2.5D雲平面のシェーダー陰影（上面明るく・下面藤色・太陽側暖色）
+function cloudPlaneMaterial(tex, opacity, shade) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false,
+    uniforms: {
+      uMap: { value: tex },
+      uOpacity: { value: opacity },
+      uShade: { value: new THREE.Color(shade) }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      uniform vec3 uShade;
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        vec3 tint = mix(uShade, vec3(1.06), smoothstep(0.12, 0.78, vUv.y));
+        vec3 col = tex.rgb * tint;
+        col += vec3(1.0, 0.82, 0.62) * smoothstep(0.55, 1.0, vUv.x) * tex.a * 0.1;
+        gl_FragColor = vec4(col, tex.a * uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  });
+}
+// 浮島の飾り付け。島モデル（上面y≒1.0・半径≒0.95）のローカル座標で作る。
+// variant: 0家+滝 1灯台 2風車+滝 3鳥居と猫像 4ピクニック+滝 5天文台
+function islandDressing(variant) {
+  const group = new THREE.Group();
+  const parts = [];   // トゥーン統合
+  const glowParts = []; // 発光（窓・灯り）
+  let seed = 101 + variant * 37;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const boxGeo = cachedGeo("dressBox", () => new THREE.BoxGeometry(1, 1, 1));
+  const cylGeo = cachedGeo("dressCyl", () => new THREE.CylinderGeometry(1, 1, 1, 10));
+  const coneGeo = cachedGeo("dressCone", () => new THREE.ConeGeometry(1, 1, 10));
+  const roofGeo = cachedGeo("dressRoof", () => new THREE.ConeGeometry(1, 1, 4));
+  const P = (geo, color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) =>
+    parts.push({ geo, color, matrix: partMatrix(x, y, z, sx, sy, sz, rx, ry, rz) });
+  const G = (geo, color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) =>
+    glowParts.push({ geo, color, matrix: partMatrix(x, y, z, sx, sy, sz, rx, ry, rz) });
+  // 花と草むらと石畳
+  const flowerCols = [0xff5d8f, 0xffc93c, 0xffffff, 0xff8fb5, 0xb9a8e8];
+  for (let i = 0; i < 20; i++) {
+    const a = rnd() * Math.PI * 2, r = 0.45 + rnd() * 0.42;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    P(cylGeo, 0x3f9e57, x, 1.05, z, 0.012, 0.09, 0.012);
+    P(lowSphere(), flowerCols[i % 5], x, 1.12, z, 0.045, 0.04, 0.045);
+    P(lowSphere(), 0xfff3b0, x, 1.145, z, 0.02, 0.016, 0.02);
+  }
+  for (let i = 0; i < 22; i++) {
+    const a = rnd() * Math.PI * 2, r = 0.3 + rnd() * 0.58;
+    P(coneGeo, i % 2 ? 0x4cb364 : 0x63c978, Math.cos(a) * r, 1.06, Math.sin(a) * r,
+      0.05, 0.13 + rnd() * 0.08, 0.05, (rnd() - 0.5) * 0.4, 0, (rnd() - 0.5) * 0.4);
+  }
+  for (let i = 0; i < 4; i++) {
+    const t = i / 3;
+    P(lowSphere(), 0xd8cfc4, 0.62 - t * 0.5, 1.015, 0.55 - t * 0.34,
+      0.11, 0.03, 0.09, 0, i * 0.7, 0);
+  }
+  // 柵（縁の一部に弧状）
+  const fenceA0 = variant * 1.15 + 2.4;
+  let prevPost = null;
+  for (let i = 0; i <= 6; i++) {
+    const a = fenceA0 + i * 0.22;
+    const x = Math.cos(a) * 0.84, z = Math.sin(a) * 0.84;
+    P(cylGeo, 0xb07a4e, x, 1.1, z, 0.025, 0.2, 0.025);
+    P(lowSphere(), 0xc98d5a, x, 1.21, z, 0.035, 0.03, 0.035);
+    if (prevPost) {
+      const mx = (x + prevPost[0]) / 2, mz = (z + prevPost[1]) / 2;
+      const len = Math.hypot(x - prevPost[0], z - prevPost[1]);
+      const ry = -Math.atan2(z - prevPost[1], x - prevPost[0]);
+      P(boxGeo, 0xc98d5a, mx, 1.15, mz, len, 0.035, 0.03, 0, ry, 0);
+      P(boxGeo, 0xb07a4e, mx, 1.05, mz, len, 0.03, 0.028, 0, ry, 0);
+    }
+    prevPost = [x, z];
+  }
+  const face = variant * 0.9 + 0.5; // 建物の向き
+  const fx = Math.sin(face), fz = Math.cos(face);
+  const bx = fx * 0.34, bz = fz * 0.34;
+  const local = (lx, ly, lz) => [
+    bx + lx * Math.cos(face) + lz * fx, ly, bz - lx * Math.sin(face) + lz * fz];
+  if (variant === 0) { // 家
+    let [x, y, z] = local(0, 1.19, 0);
+    P(boxGeo, 0xfff3e0, x, y, z, 0.5, 0.38, 0.44, 0, face, 0);
+    [x, y, z] = local(0, 1.56, 0);
+    P(roofGeo, 0xe85d75, x, y, z, 0.47, 0.36, 0.44, 0, face + Math.PI / 4, 0);
+    [x, y, z] = local(0, 1.74, 0);
+    P(lowSphere(), 0xffc93c, x, y, z, 0.045, 0.045, 0.045);
+    [x, y, z] = local(-0.1, 1.14, 0.235);
+    P(boxGeo, 0x8a5a3a, x, y, z, 0.13, 0.26, 0.03, 0, face, 0);
+    [x, y, z] = local(-0.1, 1.2, 0.255);
+    G(lowSphere(), 0xffd94d, x, y, z, 0.022, 0.022, 0.012);
+    for (const wx of [0.13, -0.19]) {
+      [x, y, z] = local(wx, 1.26, 0.228);
+      P(boxGeo, 0xffffff, x, y, z, 0.15, 0.15, 0.025, 0, face, 0);
+      [x, y, z] = local(wx, 1.26, 0.242);
+      G(boxGeo, 0xffe9a8, x, y, z, 0.115, 0.115, 0.015, 0, face, 0);
+      [x, y, z] = local(wx, 1.15, 0.25);
+      P(boxGeo, 0xff8fb5, x, y, z, 0.17, 0.035, 0.06, 0, face, 0);
+    }
+    [x, y, z] = local(0.16, 1.62, -0.1);
+    P(boxGeo, 0xc98d7a, x, y, z, 0.1, 0.24, 0.1, 0, face, 0);
+    for (let i = 0; i < 3; i++) {
+      [x, y, z] = local(0.16 + i * 0.05, 1.82 + i * 0.13, -0.1 - i * 0.03);
+      const r = 0.055 + i * 0.03;
+      P(lowSphere(), 0xffffff, x, y, z, r, r * 0.8, r);
+    }
+    [x, y, z] = local(0.34, 1.1, 0.3);
+    P(cylGeo, 0x63b8d6, x, y, z, 0.07, 0.18, 0.07); // バケツ
+  } else if (variant === 1) { // 灯台
+    P(cylGeo, 0xb8a89a, bx, 1.06, bz, 0.24, 0.12, 0.24);
+    for (let k = 0; k < 5; k++)
+      P(cylGeo, k % 2 ? 0xff8fb5 : 0xffffff, bx, 1.22 + k * 0.17, bz,
+        0.175 - k * 0.012, 0.17, 0.175 - k * 0.012);
+    P(cylGeo, 0x54607e, bx, 2.1, bz, 0.21, 0.06, 0.21);
+    for (let k = 0; k < 8; k++) {
+      const a = k / 8 * Math.PI * 2;
+      P(cylGeo, 0x54607e, bx + Math.cos(a) * 0.19, 2.2, bz + Math.sin(a) * 0.19,
+        0.014, 0.14, 0.014);
+    }
+    G(lowSphere(), 0xfff0b8, bx, 2.28, bz, 0.125, 0.14, 0.125);
+    P(coneGeo, 0xd94f6b, bx, 2.52, bz, 0.21, 0.24, 0.21);
+    P(lowSphere(), 0xffc93c, bx, 2.67, bz, 0.04, 0.04, 0.04);
+    let [x, y, z] = local(0, 1.16, 0.185);
+    P(boxGeo, 0x8a5a3a, x, y, z, 0.12, 0.24, 0.03, 0, face, 0);
+    [x, y, z] = local(0, 1.62, 0.155);
+    G(boxGeo, 0xffe9a8, x, y, z, 0.09, 0.12, 0.02, 0, face, 0);
+    const lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: 0xffe9a8, transparent: true, opacity: 0.75,
+      blending: THREE.AdditiveBlending, depthWrite: false }));
+    lampGlow.position.set(bx, 2.28, bz);
+    lampGlow.scale.setScalar(1.15);
+    group.add(lampGlow);
+  } else if (variant === 2) { // 風車
+    P(cylGeo, 0xfff0dc, bx, 1.34, bz, 0.2, 0.68, 0.2);
+    P(cylGeo, 0xffc2d8, bx, 1.06, bz, 0.23, 0.12, 0.23);
+    P(coneGeo, 0x7a9fe8, bx, 1.86, bz, 0.27, 0.36, 0.27);
+    let [x, y, z] = local(0, 1.18, 0.2);
+    P(boxGeo, 0x8a5a3a, x, y, z, 0.12, 0.26, 0.03, 0, face, 0);
+    [x, y, z] = local(0.12, 1.5, 0.17);
+    G(boxGeo, 0xffe9a8, x, y, z, 0.09, 0.11, 0.02, 0, face, 0);
+    const bladeParts = [];
+    for (let k = 0; k < 4; k++) {
+      const a = k * Math.PI / 2 + 0.4;
+      bladeParts.push({ geo: boxGeo, color: k % 2 ? 0xffffff : 0xffd6e7,
+        matrix: partMatrix(Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0,
+          0.13, 0.52, 0.025, 0, 0, a - Math.PI / 2) });
+      bladeParts.push({ geo: lowSphere(), color: 0xff5d8f,
+        matrix: partMatrix(Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0,
+          0.05, 0.05, 0.035) });
+    }
+    bladeParts.push({ geo: lowSphere(), color: 0xffc93c,
+      matrix: partMatrix(0, 0, 0.02, 0.085, 0.085, 0.06) });
+    const spinner = mergePartsIndexed(bladeParts, toonVertexMat());
+    const [hx, hy, hz] = local(0, 1.72, 0.3);
+    spinner.position.set(hx, hy, hz);
+    spinner.rotation.y = face;
+    spinner.userData.spinSpeed = 0.9;
+    group.add(spinner);
+    group.userData.spinner = spinner;
+  } else if (variant === 3) { // 鳥居と猫像
+    for (const px of [-0.26, 0.26]) {
+      const [x, y, z] = local(px, 1.32, 0.18);
+      P(cylGeo, 0xe85d4f, x, y, z, 0.045, 0.64, 0.045);
+    }
+    let [x, y, z] = local(0, 1.68, 0.18);
+    P(boxGeo, 0xe85d4f, x, y, z, 0.78, 0.07, 0.09, 0, face, 0);
+    [x, y, z] = local(0, 1.5, 0.18);
+    P(boxGeo, 0xd94f42, x, y, z, 0.6, 0.055, 0.07, 0, face, 0);
+    [x, y, z] = local(0, 1.59, 0.18);
+    P(boxGeo, 0xe85d4f, x, y, z, 0.06, 0.14, 0.06, 0, face, 0);
+    // 招き猫像
+    const [cx, , cz] = local(0, 0, -0.22);
+    P(cylGeo, 0xb8a89a, cx, 1.05, cz, 0.2, 0.1, 0.2);
+    P(lowSphere(), 0xf7f3ea, cx, 1.28, cz, 0.17, 0.2, 0.15);
+    P(lowSphere(), 0xf7f3ea, cx, 1.56, cz, 0.145, 0.135, 0.13);
+    for (const ex of [-0.09, 0.09]) {
+      const [exx, eyy, ezz] = local(ex, 1.7, -0.22);
+      P(coneGeo, 0xf7f3ea, exx, eyy, ezz, 0.055, 0.11, 0.04, 0, face, ex > 0 ? -0.25 : 0.25);
+      const [ix, iy, iz] = local(ex, 1.69, -0.185);
+      P(coneGeo, 0xffb3cd, ix, iy, iz, 0.03, 0.07, 0.02, 0, face, ex > 0 ? -0.25 : 0.25);
+    }
+    const [pwx, pwy, pwz] = local(0.17, 1.52, -0.16);
+    P(lowSphere(), 0xf7f3ea, pwx, pwy, pwz, 0.06, 0.11, 0.06, 0, 0, -0.4);
+    const [clx, cly, clz] = local(0, 1.44, -0.1);
+    P(lowSphere(), 0xff5d8f, clx, cly, clz, 0.1, 0.045, 0.08);
+    G(lowSphere(), 0xffc93c, clx, cly - 0.06, clz + fz * 0.05, 0.035, 0.035, 0.035);
+    for (const lx of [-0.42, 0.42]) {
+      const [lx2, , lz2] = local(lx, 0, 0.3);
+      P(cylGeo, 0x8a7a6a, lx2, 1.12, lz2, 0.035, 0.24, 0.035);
+      G(boxGeo, 0xffe9a8, lx2, 1.3, lz2, 0.11, 0.12, 0.11, 0, face, 0);
+      P(roofGeo, 0x6a5a4e, lx2, 1.42, lz2, 0.12, 0.09, 0.12, 0, face + Math.PI / 4, 0);
+    }
+  } else if (variant === 4) { // ピクニック
+    let [x, y, z] = local(0, 1.03, 0);
+    P(boxGeo, 0xff8fb5, x, y, z, 0.62, 0.03, 0.5, 0, face, 0);
+    [x, y, z] = local(0, 1.045, 0);
+    P(boxGeo, 0xffffff, x, y, z, 0.5, 0.012, 0.38, 0, face, 0);
+    [x, y, z] = local(-0.14, 1.12, 0.05);
+    P(boxGeo, 0xc98d5a, x, y, z, 0.24, 0.16, 0.18, 0, face + 0.3, 0);
+    [x, y, z] = local(-0.14, 1.22, 0.05);
+    P(boxGeo, 0xa87a4e, x, y, z, 0.26, 0.04, 0.2, 0, face + 0.3, 0);
+    for (let i = 0; i < 5; i++) {
+      [x, y, z] = local(0.08 + rnd() * 0.2, 1.08, -0.12 + rnd() * 0.24);
+      P(lowSphere(), flowerCols[i % 5], x, y, z, 0.04, 0.035, 0.04);
+    }
+    // パラソル
+    const [ux, , uz] = local(0.3, 0, -0.28);
+    P(cylGeo, 0xffffff, ux, 1.42, uz, 0.022, 0.85, 0.022, 0.16, 0, 0.1);
+    P(coneGeo, 0xff8fb5, ux + 0.07, 1.88, uz, 0.52, 0.24, 0.52, 0.16, 0, 0.1);
+    P(coneGeo, 0xffffff, ux + 0.07, 1.9, uz, 0.34, 0.18, 0.34, 0.16, 0.4, 0.1);
+    P(lowSphere(), 0xffc93c, ux + 0.09, 2.02, uz, 0.04, 0.04, 0.04);
+    // 小さな旗のポール2本
+    for (const px of [-0.44, 0.44]) {
+      const [pxx, , pzz] = local(px, 0, 0.42);
+      P(cylGeo, 0xb07a4e, pxx, 1.3, pzz, 0.02, 0.6, 0.02);
+    }
+  } else { // 天文台
+    P(cylGeo, 0xe8e2f4, bx, 1.3, bz, 0.3, 0.6, 0.3);
+    P(cylGeo, 0xb9a8e8, bx, 1.04, bz, 0.34, 0.1, 0.34);
+    const domeGeo = cachedGeo("dressDome",
+      () => new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2));
+    P(domeGeo, 0x63b8d6, bx, 1.6, bz, 0.32, 0.3, 0.32);
+    P(lowSphere(), 0xffc93c, bx, 1.94, bz, 0.045, 0.045, 0.045);
+    let [x, y, z] = local(0, 1.18, 0.3);
+    P(boxGeo, 0x54607e, x, y, z, 0.13, 0.28, 0.03, 0, face, 0);
+    [x, y, z] = local(0.18, 1.42, 0.24);
+    G(boxGeo, 0xffe9a8, x, y, z, 0.1, 0.12, 0.02, 0, face, 0);
+    // 望遠鏡
+    const [tx2, , tz2] = local(0.42, 0, 0.34);
+    P(cylGeo, 0x54607e, tx2, 1.16, tz2, 0.03, 0.32, 0.03);
+    P(cylGeo, 0xffc93c, tx2 + fx * 0.08, 1.42, tz2 + fz * 0.08,
+      0.055, 0.42, 0.055, Math.PI / 3.2 * fz, 0, -Math.PI / 3.2 * fx);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.7 + 0.4;
+      G(lowSphere(), 0xfff3b0, bx + Math.cos(a) * 0.42, 1.75 + (i % 2) * 0.22,
+        bz + Math.sin(a) * 0.42, 0.03, 0.03, 0.03);
+    }
+  }
+  group.add(mergePartsIndexed(parts, toonVertexMat()));
+  if (glowParts.length)
+    group.add(mergePartsIndexed(glowParts,
+      new THREE.MeshBasicMaterial({ vertexColors: true })));
+  // 滝（家・風車・ピクニックの島）
+  if (variant === 0 || variant === 2 || variant === 4) {
+    const a = face + 2.2;
+    const wx = Math.cos(a) * 0.9, wz = Math.sin(a) * 0.9;
+    const fall = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 2.6, 1, 6),
+      new THREE.MeshBasicMaterial({ map: waterfallTexture(), transparent: true,
+        opacity: 0.62, depthWrite: false, side: THREE.DoubleSide }));
+    fall.position.set(wx, -0.32, wz);
+    fall.rotation.y = Math.PI / 2 - a;
+    group.add(fall);
+    const foam = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: cloudTexture(), transparent: true, opacity: 0.75, depthWrite: false }));
+    foam.position.set(Math.cos(a) * 1.02, -1.68, Math.sin(a) * 1.02);
+    foam.scale.set(0.95, 0.45, 1);
+    group.add(foam);
+  }
+  return group;
+}
+// 肉球バルーン（籠つき・光沢パッチ・縫い目リング）
+function makePawBalloon(color) {
+  const group = new THREE.Group();
+  const base = new THREE.Color(color);
+  const dark = base.clone().multiplyScalar(0.76).getHex();
+  const light = base.clone().lerp(new THREE.Color(0xffffff), 0.38).getHex();
+  const parts = [
+    { geo: unitSphere(), color,
+      matrix: partMatrix(0, 0, 0, 0.89, 0.765, 0.468) },
+    { geo: lowSphere(), color: light,
+      matrix: partMatrix(0, -0.18, 0.3, 0.52, 0.42, 0.24) },
+    { geo: lowSphere(), color: 0xffffff,
+      matrix: partMatrix(-0.36, 0.34, 0.4, 0.26, 0.15, 0.09, 0, 0, 0.5) }
+  ];
+  for (const [tx, ty] of [[-0.85, 0.72], [-0.3, 1.0], [0.3, 1.0], [0.85, 0.72]]) {
+    parts.push({ geo: unitSphere(), color,
+      matrix: partMatrix(tx, ty, 0, 0.289, 0.357, 0.187) });
+    parts.push({ geo: lowSphere(), color: light,
+      matrix: partMatrix(tx, ty - 0.05, 0.13, 0.16, 0.2, 0.09) });
+    parts.push({ geo: lowSphere(), color: 0xffffff,
+      matrix: partMatrix(tx - 0.09, ty + 0.14, 0.16, 0.07, 0.045, 0.04, 0, 0, 0.5) });
+  }
+  const seamGeo = cachedGeo("balloonSeam", () => new THREE.TorusGeometry(0.84, 0.032, 10, 40));
+  parts.push({ geo: seamGeo, color: dark,
+    matrix: partMatrix(0, 0, 0, 1, 0.9, 0.56) });
+  const basketGeo = cachedGeo("balloonBasket",
+    () => new THREE.CylinderGeometry(0.24, 0.17, 0.26, 12));
+  parts.push({ geo: basketGeo, color: 0xb07a4e,
+    matrix: partMatrix(0, -1.62, 0, 1, 1, 1) });
+  const rimGeo = cachedGeo("balloonRim", () => new THREE.TorusGeometry(0.24, 0.035, 8, 20));
+  parts.push({ geo: rimGeo, color: 0x8a5a3a,
+    matrix: partMatrix(0, -1.5, 0, 1, 1, 1, Math.PI / 2, 0, 0) });
+  parts.push({ geo: lowSphere(), color: 0xff8fb5,
+    matrix: partMatrix(-0.08, -1.44, 0.05, 0.11, 0.1, 0.11) });
+  parts.push({ geo: lowSphere(), color: 0xffffff,
+    matrix: partMatrix(0.1, -1.45, -0.04, 0.09, 0.085, 0.09) });
+  const stringGeo = cachedGeo("balloonStr", () => new THREE.CylinderGeometry(0.016, 0.016, 1, 6));
+  for (const [sx, rz] of [[-0.3, 0.32], [0, 0], [0.3, -0.32]])
+    parts.push({ geo: stringGeo, color: 0xffffff,
+      matrix: partMatrix(sx * 0.72, -1.08, 0, 1, 0.95, 1, 0, 0, rz) });
+  group.add(mergePartsIndexed(parts, toonVertexMat()));
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture(), color, transparent: true, opacity: 0.32,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.setScalar(3.4);
+  glow.position.y = 0.15;
+  group.add(glow);
+  return group;
+}
+
 
 class CatSurvivalGame {
   cb;
@@ -7680,6 +8491,14 @@ class CatSurvivalGame {
   islands = [];
   propClouds = null;
   propsAdded = false;
+  spinners = [];
+  orbitDecor = null;
+  petals = null;
+  seaMat = null;
+  farFlock = null;
+  boats = null;
+  fishBubbles = [];
+  cloudPlanes = [];
   particles = null;
   shake = 0; // trauma値（0〜1）。揺れ量はtrauma²
   hitstopT = 0;
@@ -7690,7 +8509,7 @@ class CatSurvivalGame {
   confettiT = 0;
   dustT = 0;
   qualityT = 0;
-  qualityLevel = 1;
+  qualityLevel = 0;
   frameAcc = 0;
   frameCount = 0;
   tilesPerLayerList = [];
@@ -7720,9 +8539,10 @@ class CatSurvivalGame {
   netTickAt = 0;
   constructor(container, cb) {
     this.cb = cb;
-    this.renderer = new THREE.WebGLRenderer({ antialias: !SOFTWARE_GL });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !SOFTWARE_GL, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(SOFTWARE_GL ? 0.75 :
-      Math.min(window.devicePixelRatio, 1.1));
+      Math.min(window.devicePixelRatio, 1.25));
     if (SOFTWARE_GL) this.qualityLevel = 3;
     this.renderer.shadowMap.enabled = !SOFTWARE_GL;
     this.renderer.shadowMap.autoUpdate = false;
@@ -7733,65 +8553,154 @@ class CatSurvivalGame {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.touchAction = "none";
+    _maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     container.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color(0x79c7f2);
-    this.scene.fog = new THREE.Fog(0xaedcf5, 58, 185);
+    // フォグ色＝背景色＝空シェーダーの地平線色を一致させ、遠景の
+    // エッジを溶かして奥行きを作る
+    this.scene.background = new THREE.Color(0xbfe9fb);
+    this.scene.fog = new THREE.Fog(0xbfe9fb, 88, 265);
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
-    // 空のグラデーションドーム
-    const skyGeo = new THREE.SphereGeometry(260, 36, 22);
-    const skyPos = skyGeo.attributes.position;
-    const skyColors = new Float32Array(skyPos.count * 3);
-    const cTop = new THREE.Color(0x2478cf), cMid = new THREE.Color(0x6fc3f2),
-      cHorizon = new THREE.Color(0xc4e9fb), cLow = new THREE.Color(0xffb9d2),
-      cDeep = new THREE.Color(0xb9a8e8), cSun = new THREE.Color(0xffe9b8);
-    const sunDir = new THREE.Vector3(0.55, 0.42, -0.72).normalize();
-    const vDir = new THREE.Vector3();
-    for (let i = 0; i < skyPos.count; i++) {
-      vDir.fromBufferAttribute(skyPos, i).normalize();
-      const t = vDir.y;
-      let c;
-      if (t > 0.18) c = cMid.clone().lerp(cTop, Math.min(1, (t - 0.18) / 0.62));
-      else if (t > -0.04) c = cHorizon.clone().lerp(cMid, (t + 0.04) / 0.22);
-      else if (t > -0.42) c = cLow.clone().lerp(cHorizon, (t + 0.42) / 0.38);
-      else c = cDeep.clone().lerp(cLow, Math.max(0, (t + 0.95) / 0.53));
-      const sunAmt = Math.pow(Math.max(0, vDir.dot(sunDir)), 9);
-      c.lerp(cSun, sunAmt * 0.75);
-      skyColors.set([c.r, c.g, c.b], i * 3);
+    // 空ドーム: フラグメントシェーダーで描くので解像度に依存せず、
+    // グラデーションの段差（バンディング）も出ない。太陽・巻雲・地平の
+    // 霞まで1枚で描く
+    {
+      const skyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false, fog: false,
+        defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
+        uniforms: {
+          uSunDir: { value: new THREE.Vector3(0.52, 0.4, -0.75).normalize() },
+          uTop: { value: new THREE.Color(0x1e6fd2) },
+          uMid: { value: new THREE.Color(0x3ea9ec) },
+          uHorizon: { value: new THREE.Color(0xbfe9fb) },
+          uLow: { value: new THREE.Color(0xffb3d4) },
+          uDeep: { value: new THREE.Color(0x9a86dd) },
+          uSun: { value: new THREE.Color(0xffe9b0) }
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = position;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          varying vec3 vDir;
+          uniform vec3 uSunDir, uTop, uMid, uHorizon, uLow, uDeep, uSun;
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+                       mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+          }
+          void main() {
+            vec3 d = normalize(vDir);
+            float t = d.y;
+            vec3 col;
+            if (t > 0.1) col = mix(uMid, uTop, smoothstep(0.1, 0.55, t));
+            else if (t > -0.03) col = mix(uHorizon, uMid, smoothstep(-0.03, 0.1, t));
+            else if (t > -0.4) col = mix(uLow, uHorizon, smoothstep(-0.4, -0.03, t));
+            else col = mix(uDeep, uLow, smoothstep(-0.95, -0.4, t));
+            // 太陽の光芒と円盤
+            float sd = max(dot(d, uSunDir), 0.0);
+            col += uSun * (pow(sd, 10.0) * 0.34 + pow(sd, 60.0) * 0.55);
+            col += vec3(1.0, 0.97, 0.88) * smoothstep(0.99925, 0.99965, sd) * 1.15;
+            col += uSun * smoothstep(0.9975, 0.99925, sd) * 0.35;
+            #ifndef CHEAP
+            // 高い巻雲（方向ベースのノイズで筋状に）
+            float az = atan(d.z, d.x);
+            float cirrus = noise(vec2(az * 4.5, t * 26.0))
+                         * noise(vec2(az * 9.0 + 7.0, t * 40.0));
+            float cirrusMask = smoothstep(0.04, 0.22, t) * (1.0 - smoothstep(0.45, 0.8, t));
+            col = mix(col, vec3(1.0, 0.99, 1.0),
+                      smoothstep(0.32, 0.62, cirrus) * cirrusMask * 0.34);
+            #endif
+            // 地平近くの霞
+            col = mix(col, uHorizon, (1.0 - smoothstep(0.0, 0.13, abs(t + 0.015))) * 0.4);
+            // ディザで段差を消す
+            col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+            gl_FragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }`
+      });
+      const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 32), skyMat);
+      sky.position.y = -30;
+      sky.renderOrder = -10;
+      sky.frustumCulled = false;
+      this.scene.add(sky);
     }
-    skyGeo.setAttribute("color", new THREE.BufferAttribute(skyColors, 3));
-    const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({
-      vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false
-    }));
-    sky.position.y = -30;
-    sky.renderOrder = -10;
-    this.scene.add(sky);
-    // 虹
-    const rainbowCols = [0xff8fa8, 0xffc46b, 0xfff3a0, 0x9fe8b0, 0x8fd3f9, 0xc3b2ff];
-    rainbowCols.forEach((col, i) => {
-      const arc = new THREE.Mesh(
-        new THREE.TorusGeometry(92 - i * 2.7, 1.32, 8, 72, Math.PI),
-        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.42, fog: false, depthWrite: false })
-      );
-      arc.position.set(-20, -40, -118);
-      arc.renderOrder = -9;
-      this.scene.add(arc);
-    });
-    // 太陽
-    const sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(8, 40),
-      new THREE.MeshBasicMaterial({ color: 0xfff6c8, fog: false })
-    );
-    sunDisc.position.set(78, 60, -128);
-    sunDisc.lookAt(0, 0, 0);
-    const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: 0xffe9a8, transparent: true, opacity: 0.95,
-      blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    sunGlow.position.copy(sunDisc.position);
-    sunGlow.scale.setScalar(52);
-    this.scene.add(sunGlow, sunDisc);
+    // 虹: 帯7色を頂点カラーで1メッシュに統合（副虹も同様）。
+    // 端は頂点アルファで溶かして雲に沈むように見せる
+    {
+      const rainbowCols = [0xff7d9c, 0xffab5e, 0xffe97a, 0x8fe3a0, 0x6fc7f5, 0x9a8ff0, 0xc99af0];
+      const mergedBands = (bands, opacity, additive = false) => {
+        let vTotal = 0, iTotal = 0;
+        const geos = bands.map(([radius, tube, col]) => {
+          const geo = new THREE.TorusGeometry(radius, tube, 12, 128, Math.PI);
+          const posA = geo.attributes.position;
+          const cols = new Float32Array(posA.count * 4);
+          const c = new THREE.Color(col);
+          for (let i = 0; i < posA.count; i++) {
+            const ang = Math.atan2(posA.getY(i), posA.getX(i));
+            const fade = Math.pow(Math.max(0, Math.sin(ang)), 0.32);
+            cols.set([c.r, c.g, c.b, fade], i * 4);
+          }
+          geo.setAttribute("color", new THREE.BufferAttribute(cols, 4));
+          vTotal += posA.count;
+          iTotal += geo.index.count;
+          return geo;
+        });
+        const pos = new Float32Array(vTotal * 3);
+        const nor = new Float32Array(vTotal * 3);
+        const col = new Float32Array(vTotal * 4);
+        const index = new Uint32Array(iTotal);
+        let off = 0, iOff = 0;
+        for (const geo of geos) {
+          pos.set(geo.attributes.position.array, off * 3);
+          nor.set(geo.attributes.normal.array, off * 3);
+          col.set(geo.attributes.color.array, off * 4);
+          for (let i = 0; i < geo.index.count; i++)
+            index[iOff + i] = off + geo.index.getX(i);
+          iOff += geo.index.count;
+          off += geo.attributes.position.count;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(col, 4));
+        geo.setIndex(new THREE.BufferAttribute(index, 1));
+        const arc = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          transparent: true, opacity, vertexColors: true,
+          fog: false, depthWrite: false,
+          blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }));
+        arc.position.set(-10, -64, -102);
+        arc.rotation.z = 0.03;
+        arc.renderOrder = -9;
+        arc.frustumCulled = false;
+        this.scene.add(arc);
+        return arc;
+      };
+      mergedBands(rainbowCols.map((col, i) => [78 - i * 2.6, 1.35, col]), 0.55);
+      mergedBands([...rainbowCols].reverse().map((col, i) =>
+        [92 - i * 2.1, 1.0, col]), 0.2);
+      mergedBands([[66, 7, 0xfff2f8]], 0.1, true);
+      // 虹の足元の雲
+      for (const fx of [-54, 34]) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: cloudTexture(), transparent: true, opacity: 0.85,
+          depthWrite: false, fog: false }));
+        sp.position.set(fx, -62, -100);
+        sp.scale.set(40, 18.5, 1);
+        sp.renderOrder = -8;
+        this.scene.add(sp);
+      }
+    }
     this.sun = new THREE.DirectionalLight(0xffe6bf, 3.05);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.left = -17;
     this.sun.shadow.camera.right = 17;
     this.sun.shadow.camera.top = 17;
@@ -7810,11 +8719,12 @@ class CatSurvivalGame {
     this.game = createGame(42);
     this.game.phase = "title";
     const tileGeo = hexProfileGeometry(TILE_SIZE, [
-      [0.7, -0.34], [0.86, -0.2], [0.95, 0.02], [0.97, 0.24], [0.93, 0.3]
+      [0.66, -0.36], [0.84, -0.24], [0.94, -0.04],
+      [0.975, 0.14], [0.96, 0.26], [0.9, 0.32]
     ], true, 0);
     const tileTopGeo = hexProfileGeometry(TILE_SIZE * 0.9, [
-      [0.9, -0.1], [1.0, -0.02], [1.0, 0.05], [0.94, 0.11], [0.82, 0.14]
-    ], true, 0.045);
+      [0.88, -0.11], [0.98, -0.04], [1.0, 0.04], [0.94, 0.105], [0.8, 0.145]
+    ], true, 0.05);
     // 層ごとにタイル数が違う（下ほど広い）
     this.tilesPerLayerList = LAYER_RADII.map((_, layer) =>
       this.game.tiles.filter((t) => t.layer === layer).length);
@@ -7871,61 +8781,163 @@ class CatSurvivalGame {
       this.scene.add(this.crackMesh, this.dangerMesh);
       this.fxTiles = new Set();
     }
-    // 遥か下の海（脱落先）と雲海
+    // 遥か下の海（脱落先）: シェーダーで波紋・きらめき・太陽の反射路を
+    // 描くので、どれだけ大きく映っても解像度が落ちない
     {
-      const seaCv = document.createElement("canvas");
-      seaCv.width = seaCv.height = 512;
-      const sctx = seaCv.getContext("2d");
-      const sg = sctx.createRadialGradient(256, 256, 30, 256, 256, 256);
-      sg.addColorStop(0, "#7fd8e8");
-      sg.addColorStop(0.45, "#4fb6dd");
-      sg.addColorStop(0.8, "#7f9fe0");
-      sg.addColorStop(1, "#b9a8e8");
-      sctx.fillStyle = sg;
-      sctx.fillRect(0, 0, 512, 512);
-      let sseed = 97;
-      const srnd = () => (sseed = (sseed * 16807) % 2147483647) / 2147483647;
-      sctx.strokeStyle = "rgba(255,255,255,0.15)";
-      sctx.lineCap = "round";
-      for (let i = 0; i < 90; i++) {
-        const x = srnd() * 512, y = srnd() * 512, w = 8 + srnd() * 16;
-        sctx.lineWidth = 1.4 + srnd() * 1.6;
-        sctx.beginPath();
-        sctx.arc(x, y, w, Math.PI * 1.08, Math.PI * 1.72);
-        sctx.stroke();
-      }
-      for (let i = 0; i < 240; i++) {
-        sctx.fillStyle = "rgba(255,255,255," + (0.25 + srnd() * 0.55) + ")";
-        sctx.beginPath();
-        sctx.arc(srnd() * 512, srnd() * 512, 1 + srnd() * 2.2, 0, 7);
-        sctx.fill();
-      }
-      const seaTex = new THREE.CanvasTexture(seaCv);
-      if (THREE.SRGBColorSpace) seaTex.colorSpace = THREE.SRGBColorSpace;
-      const sea = new THREE.Mesh(new THREE.CircleGeometry(165, 40),
-        new THREE.MeshBasicMaterial({ map: seaTex }));
+      this.seaMat = new THREE.ShaderMaterial({
+        fog: false,
+        defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
+        uniforms: {
+          uTime: { value: 0 },
+          uNear: { value: new THREE.Color(0x4fc3e8) },
+          uMid: { value: new THREE.Color(0x3598d4) },
+          uFar: { value: new THREE.Color(0x6f9fe0) },
+          uHorizon: { value: new THREE.Color(0xb9c8f0) },
+          uSun: { value: new THREE.Color(0xffe2a0) }
+        },
+        vertexShader: `
+          varying vec3 vWorld;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorld = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }`,
+        fragmentShader: `
+          varying vec3 vWorld;
+          uniform float uTime;
+          uniform vec3 uNear, uMid, uFar, uHorizon, uSun;
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+                       mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+          }
+          void main() {
+            vec2 xz = vWorld.xz;
+            float r = length(xz);
+            float ang = atan(xz.y, xz.x);
+            vec3 col = mix(uNear, uMid, smoothstep(8.0, 62.0, r));
+            col = mix(col, uFar, smoothstep(62.0, 128.0, r));
+            col = mix(col, uHorizon, smoothstep(128.0, 196.0, r) * 0.8);
+            // うねりの明暗
+            float swell = noise(xz * 0.055 + vec2(uTime * 0.03, uTime * 0.017));
+            col *= 0.94 + swell * 0.13;
+            #ifndef CHEAP
+            float swell2 = noise(xz * 0.16 - vec2(uTime * 0.05, 0.0));
+            col *= 0.97 + swell2 * 0.07;
+            #endif
+            // ノイズ波の白い泡（同心円の木目にならないよう有機的に）
+            float waveN = noise(xz * 0.26 + vec2(uTime * 0.055, uTime * 0.038)) * 0.65
+                        + noise(xz * 0.72 - vec2(uTime * 0.085, 0.0)) * 0.35;
+            float foamLine = smoothstep(0.66, 0.8, waveN);
+            float ripple = sin(r * 0.9 - uTime * 0.9 + noise(xz * 0.09) * 4.0);
+            float foamLine2 = smoothstep(0.94, 1.0, ripple * 0.5 + 0.5);
+            float foamFade = 1.0 - smoothstep(48.0, 140.0, r) * 0.8;
+            col = mix(col, vec3(1.0), (foamLine * 0.17 + foamLine2 * 0.06) * foamFade);
+            // 細かいきらめき
+            vec2 cell = floor(xz * 1.7);
+            float h = hash(cell);
+            float twinkle = smoothstep(0.86, 1.0, sin(uTime * 2.2 + h * 39.0) * 0.5 + 0.5);
+            float sparkle = step(0.93, h) * twinkle;
+            col += vec3(1.0, 0.98, 0.92) * sparkle * 0.5 * foamFade;
+            // 太陽の反射路（太陽方位へ伸びる金の帯）
+            vec2 sunXZ = normalize(vec2(0.52, -0.75));
+            float align = max(dot(normalize(xz + vec2(0.001)), sunXZ), 0.0);
+            float path = pow(align, 26.0) * smoothstep(10.0, 46.0, r);
+            #ifdef CHEAP
+            float glitter = 0.4;
+            #else
+            float glitter = noise(xz * 1.15 + vec2(0.0, uTime * 0.7))
+                          * noise(xz * 2.6 - vec2(uTime * 0.5, 0.0));
+            #endif
+            col += uSun * path * (0.16 + smoothstep(0.3, 0.72, glitter) * 0.75);
+            // 遠方は霞に溶ける
+            float camDist = distance(cameraPosition, vWorld);
+            col = mix(col, uHorizon, smoothstep(95.0, 245.0, camDist) * 0.55);
+            col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+            gl_FragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }`
+      });
+      const sea = new THREE.Mesh(new THREE.CircleGeometry(205, 96), this.seaMat);
       sea.rotation.x = -Math.PI / 2;
       sea.position.y = -74;
+      sea.frustumCulled = false;
       this.sea = sea;
       this.scene.add(sea);
-    }
-    // 漂う光粒（アンビエント）
-    {
-      const N = 160;
-      const pos = new Float32Array(N * 3);
-      for (let i = 0; i < N; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 8 + Math.random() * 30;
-        pos.set([Math.cos(ang) * rad, 6 - Math.random() * 62, Math.sin(ang) * rad], i * 3);
+      // 海の上の帆船（統合1メッシュ、ゆっくり揺れる）
+      const boatParts = [];
+      const hullGeo = cachedGeo("boatHull", () => new THREE.CylinderGeometry(0.5, 0.22, 1, 10));
+      const mastGeo = cachedGeo("boatMast", () => new THREE.CylinderGeometry(0.045, 0.045, 1, 8));
+      const sailSpots = [[-64, -96, 5.2, 0.6, 0xffffff], [78, -88, 6.4, -0.8, 0xffd6e7],
+        [-112, -38, 7.5, 1.9, 0xfff3d6], [118, -30, 5.8, 2.6, 0xcfeaff],
+        [36, -126, 8.2, 0.2, 0xffffff]];
+      for (const [bx, bz, bs, ry, sailCol] of sailSpots) {
+        const fx = Math.sin(ry), fz = Math.cos(ry);
+        boatParts.push({ geo: hullGeo, color: 0xb07a4e,
+          matrix: partMatrix(bx, -73.4, bz, bs * 0.62, bs * 0.34, bs * 1.5, 0, ry, 0) });
+        boatParts.push({ geo: hullGeo, color: 0xe85d75,
+          matrix: partMatrix(bx, -73.05, bz, bs * 0.66, bs * 0.1, bs * 1.54, 0, ry, 0) });
+        boatParts.push({ geo: mastGeo, color: 0x8a5a3a,
+          matrix: partMatrix(bx, -73.4 + bs * 0.85, bz, bs, bs * 1.7, bs) });
+        // 三角帆（潰した円錐で代用し、両面見えるように厚みを持たせる）
+        const sailGeo = cachedGeo("boatSail", () => new THREE.ConeGeometry(1, 1, 12));
+        boatParts.push({ geo: sailGeo, color: sailCol,
+          matrix: partMatrix(bx - fx * bs * 0.34, -73.4 + bs * 0.92, bz - fz * bs * 0.34,
+            bs * 0.52, bs * 1.55, bs * 0.07, 0, ry, 0) });
+        boatParts.push({ geo: sailGeo, color: 0xff8fb5,
+          matrix: partMatrix(bx + fx * bs * 0.4, -73.4 + bs * 0.68, bz + fz * bs * 0.4,
+            bs * 0.34, bs * 1.05, bs * 0.06, 0, ry, 0) });
+        boatParts.push({ geo: unitSphere(), color: 0xffc93c,
+          matrix: partMatrix(bx, -73.4 + bs * 1.78, bz, bs * 0.09, bs * 0.09, bs * 0.09) });
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      this.sparkles = new THREE.Points(geo, new THREE.PointsMaterial({
-        size: 0.32, map: glowTexture(), color: 0xfff0c8, transparent: true,
-        opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending,
-        sizeAttenuation: true }));
-      this.sparkles.frustumCulled = false;
-      this.scene.add(this.sparkles);
+      this.boats = mergePartsIndexed(boatParts, toonVertexMat());
+      this.boats.frustumCulled = false;
+      this.scene.add(this.boats);
+    }
+    // 漂う光粒（アンビエント）: 大小2層＋花びら
+    {
+      const makeSparkles = (N, size, color, opacity, rMin, rMax, yTop, yBot) => {
+        const pos = new Float32Array(N * 3);
+        for (let i = 0; i < N; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = rMin + Math.random() * (rMax - rMin);
+          pos.set([Math.cos(ang) * rad, yTop - Math.random() * (yTop - yBot),
+            Math.sin(ang) * rad], i * 3);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+          size, map: glowTexture(), color, transparent: true,
+          opacity, depthWrite: false, blending: THREE.AdditiveBlending,
+          sizeAttenuation: true }));
+        pts.frustumCulled = false;
+        pts.renderOrder = 2;
+        this.scene.add(pts);
+        return pts;
+      };
+      this.sparkles = makeSparkles(120, 0.34, 0xfff0c8, 0.75, 8, 40, 7, -56);
+      this.sparkles2 = makeSparkles(90, 0.17, 0xffd6e7, 0.65, 6, 34, 6, -50);
+      const PN = 70;
+      const ppos = new Float32Array(PN * 3);
+      for (let i = 0; i < PN; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 9 + Math.random() * 26;
+        ppos.set([Math.cos(ang) * rad, 5 - Math.random() * 58,
+          Math.sin(ang) * rad], i * 3);
+      }
+      const pgeo = new THREE.BufferGeometry();
+      pgeo.setAttribute("position", new THREE.BufferAttribute(ppos, 3));
+      this.petals = new THREE.Points(pgeo, new THREE.PointsMaterial({
+        size: 0.42, map: petalTexture(), transparent: true, opacity: 0.85,
+        depthWrite: false, sizeAttenuation: true }));
+      this.petals.frustumCulled = false;
+      this.petals.renderOrder = 2;
+      this.scene.add(this.petals);
     }
     this.resetTiles();
     this.fish = this.buildDecor();
@@ -7947,90 +8959,112 @@ class CatSurvivalGame {
   tileTexture() {
     if (this._tileTex) return this._tileTex;
     const cv = document.createElement("canvas");
-    cv.width = cv.height = 256;
+    cv.width = cv.height = 512;
     const ctx = cv.getContext("2d");
     // 中央が膨らんで明るく、縁へ向けて沈むクッションの陰影
-    const grad = ctx.createRadialGradient(118, 108, 18, 128, 128, 138);
+    const grad = ctx.createRadialGradient(236, 216, 36, 256, 256, 276);
     grad.addColorStop(0, "#ffffff");
-    grad.addColorStop(0.55, "#f4f1ee");
-    grad.addColorStop(0.85, "#d9d2d6");
-    grad.addColorStop(1, "#b9aeb6");
+    grad.addColorStop(0.5, "#f6f2ef");
+    grad.addColorStop(0.8, "#ddd4da");
+    grad.addColorStop(0.94, "#c2b4be");
+    grad.addColorStop(1, "#a99aa6");
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-    // 織り目
+    ctx.fillRect(0, 0, 512, 512);
+    // 織り目（細かい平織り＋毛羽）
     let seed = 13;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 1500; i++) {
-      ctx.fillStyle = rnd() < 0.5 ? "rgba(110,80,90,0.05)" : "rgba(255,255,255,0.4)";
-      ctx.fillRect(rnd() * 256, rnd() * 256, 2, 2);
+    for (let y = 0; y < 512; y += 4) {
+      ctx.fillStyle = (y / 4) % 2 ? "rgba(110,80,90,0.045)" : "rgba(255,255,255,0.32)";
+      ctx.fillRect(0, y, 512, 2);
     }
-    // 肉球（彫り込み＋下側ハイライトで立体に）
+    for (let x = 0; x < 512; x += 4) {
+      ctx.fillStyle = (x / 4) % 2 ? "rgba(110,80,90,0.035)" : "rgba(255,255,255,0.22)";
+      ctx.fillRect(x, 0, 2, 512);
+    }
+    for (let i = 0; i < 5200; i++) {
+      ctx.fillStyle = rnd() < 0.5 ? "rgba(110,80,90,0.05)" : "rgba(255,255,255,0.42)";
+      ctx.fillRect(rnd() * 512, rnd() * 512, 2.2, 2.2);
+    }
+    // 肉球（彫り込み＋下側ハイライト＋指の付け根の影で立体に）
     const paw = (dx, dy, style) => {
       ctx.fillStyle = style;
-      ctx.beginPath(); ctx.ellipse(128 + dx, 152 + dy, 34, 26, 0, 0, 7); ctx.fill();
-      for (const [x, y, r] of [[76, 104, 15], [112, 84, 16.5], [148, 84, 16.5], [182, 104, 15]]) {
-        ctx.beginPath(); ctx.ellipse(x + dx, y + dy, r * 0.82, r, (x - 128) * 0.004, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(256 + dx, 304 + dy, 68, 52, 0, 0, 7); ctx.fill();
+      for (const [x, y, r] of [[152, 208, 30], [224, 168, 33], [296, 168, 33], [364, 208, 30]]) {
+        ctx.beginPath(); ctx.ellipse(x + dx, y + dy, r * 0.82, r, (x - 256) * 0.004, 0, 7); ctx.fill();
       }
     };
-    paw(0, 4, "rgba(255,255,255,0.75)");
-    paw(0, 0, "rgba(96,58,78,0.16)");
-    // 縫い目のダッシュ円
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
-    ctx.lineWidth = 4.5;
-    ctx.setLineDash([11, 8]);
-    ctx.beginPath(); ctx.arc(128, 128, 104, 0, 7); ctx.stroke();
-    ctx.strokeStyle = "rgba(96,58,78,0.28)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(128, 130, 104, 0, 7); ctx.stroke();
+    paw(0, 9, "rgba(255,255,255,0.8)");
+    paw(0, 0, "rgba(96,58,78,0.17)");
+    paw(0, -5, "rgba(96,58,78,0.08)");
+    // 縫い目のダッシュ円（2重: 白糸＋影）
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(96,58,78,0.3)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([20, 14]);
+    ctx.beginPath(); ctx.arc(256, 261, 208, 0, 7); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.arc(256, 256, 208, 0, 7); ctx.stroke();
     ctx.setLineDash([]);
-    // 縁のパイピング
-    ctx.strokeStyle = "rgba(255,255,255,0.85)";
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(128, 128, 121, 0, 7); ctx.stroke();
-    this._tileTex = new THREE.CanvasTexture(cv);
-    this._tileTex.anisotropy = 2;
-    if (THREE.SRGBColorSpace) this._tileTex.colorSpace = THREE.SRGBColorSpace;
+    // 縁のパイピング（ハイライト＋影の2重線）
+    ctx.strokeStyle = "rgba(96,58,78,0.35)";
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(256, 259, 242, 0, 7); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = 12;
+    ctx.beginPath(); ctx.arc(256, 256, 242, 0, 7); ctx.stroke();
+    this._tileTex = finishTex(new THREE.CanvasTexture(cv));
     return this._tileTex;
   }
   crackTexture() {
     if (this._crackTex) return this._crackTex;
     const cv = document.createElement("canvas");
-    cv.width = cv.height = 256;
+    cv.width = cv.height = 512;
     const ctx = cv.getContext("2d");
-    ctx.clearRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, 512, 512);
     let seed = 41;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     ctx.lineCap = "round";
-    for (let b = 0; b < 9; b++) {
-      const ang = b / 9 * Math.PI * 2 + rnd() * 0.5;
-      let x = 128, y = 128;
-      let a = ang;
-      const segs = 4 + (rnd() * 3 | 0);
+    ctx.lineJoin = "round";
+    const branch = (x, y, a, len, width, depth) => {
+      let cx = x, cy = y, ca = a;
+      const segs = 3 + (rnd() * 3 | 0);
       for (let sg = 0; sg < segs; sg++) {
-        const len = 20 + rnd() * 22;
-        const nx = x + Math.cos(a) * len, ny = y + Math.sin(a) * len;
+        const l = len / segs * (0.7 + rnd() * 0.6);
+        const nx = cx + Math.cos(ca) * l, ny = cy + Math.sin(ca) * l;
+        const w = Math.max(1.1, width * (1 - sg / segs * 0.75));
         ctx.strokeStyle = "rgba(255,255,255,0.55)";
-        ctx.lineWidth = 5.5 - sg * 0.8;
-        ctx.beginPath(); ctx.moveTo(x, y + 2.5); ctx.lineTo(nx, ny + 2.5); ctx.stroke();
-        ctx.strokeStyle = "rgba(62,30,44,0.92)";
-        ctx.lineWidth = 4.2 - sg * 0.65;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
-        // 枝分かれ
-        if (sg > 0 && rnd() < 0.75) {
-          const ba = a + (rnd() < 0.5 ? -0.85 : 0.85);
-          ctx.strokeStyle = "rgba(62,30,44,0.75)";
-          ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.moveTo(x, y);
-          ctx.lineTo(x + Math.cos(ba) * 30, y + Math.sin(ba) * 30); ctx.stroke();
-        }
-        x = nx; y = ny;
-        a += (rnd() - 0.5) * 0.75;
+        ctx.lineWidth = w + 2.4;
+        ctx.beginPath(); ctx.moveTo(cx, cy + 4); ctx.lineTo(nx, ny + 4); ctx.stroke();
+        ctx.strokeStyle = depth ? "rgba(62,30,44,0.78)" : "rgba(62,30,44,0.94)";
+        ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(nx, ny); ctx.stroke();
+        if (depth < 2 && sg > 0 && rnd() < 0.72)
+          branch(cx, cy, ca + (rnd() < 0.5 ? -0.8 : 0.8) + (rnd() - 0.5) * 0.4,
+            len * 0.42, width * 0.55, depth + 1);
+        cx = nx; cy = ny;
+        ca += (rnd() - 0.5) * 0.7;
       }
+    };
+    for (let b = 0; b < 11; b++) {
+      const ang = b / 11 * Math.PI * 2 + rnd() * 0.5;
+      branch(256, 256, ang, 150 + rnd() * 78, 8.5, 0);
     }
-    ctx.fillStyle = "rgba(62,30,44,0.9)";
-    ctx.beginPath(); ctx.arc(128, 128, 7, 0, 7); ctx.fill();
-    this._crackTex = new THREE.CanvasTexture(cv);
-    this._crackTex.anisotropy = 4;
+    // 中心の陥没と粉塵
+    const dent = ctx.createRadialGradient(256, 256, 2, 256, 256, 44);
+    dent.addColorStop(0, "rgba(62,30,44,0.92)");
+    dent.addColorStop(0.55, "rgba(62,30,44,0.45)");
+    dent.addColorStop(1, "rgba(62,30,44,0)");
+    ctx.fillStyle = dent;
+    ctx.beginPath(); ctx.arc(256, 256, 44, 0, 7); ctx.fill();
+    for (let i = 0; i < 160; i++) {
+      const a = rnd() * Math.PI * 2, r = 14 + rnd() * 190;
+      ctx.fillStyle = "rgba(62,30,44," + (0.14 + rnd() * 0.3) + ")";
+      ctx.beginPath();
+      ctx.arc(256 + Math.cos(a) * r, 256 + Math.sin(a) * r, 1 + rnd() * 2.6, 0, 7);
+      ctx.fill();
+    }
+    this._crackTex = finishTex(new THREE.CanvasTexture(cv));
     return this._crackTex;
   }
   buildParticles() {
@@ -8051,7 +9085,7 @@ class CatSurvivalGame {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
     const points = new THREE.Points(geo, new THREE.PointsMaterial({
-      size: 0.34, map: new THREE.CanvasTexture(cv), vertexColors: true,
+      size: 0.34, map: finishTex(new THREE.CanvasTexture(cv)), vertexColors: true,
       transparent: true, opacity: 0.95, depthWrite: false, sizeAttenuation: true
     }));
     points.frustumCulled = false;
@@ -8311,87 +9345,201 @@ class CatSurvivalGame {
     fish.traverse((m) => { if (m.isMesh) m.castShadow = false; });
     fish.position.set(0, 4.6, 0);
     this.scene.add(fish);
-    // 雲: 柔らかく描いたスプライトを層の深さに合わせて漂わせる。
-    // 近い雲は小さく淡く、遠い雲は大きく、雲海は海の上に敷く
+    // 背景の層構造:
+    //  遠景 = 空シェーダー・虹・遠景浮島群・大きな雲スプライト・鳥の群れ
+    //  中景 = 立体雲・浮島/塔/毛糸玉（モデル）・肉球バルーン・鳥
+    //  近景 = 漂う結晶と岩・光粒・花びら・金の魚
+    this.scene.add(makeFarIslands());
+    // 遠景シルエット円筒（山並み・ランドマーク、フォグで溶ける）
+    {
+      const ring = new THREE.Mesh(
+        new THREE.CylinderGeometry(178, 178, 76, 72, 1, true),
+        new THREE.MeshBasicMaterial({ map: farRingTexture(), transparent: true,
+          side: THREE.BackSide, depthWrite: false }));
+      ring.position.y = -44;
+      ring.renderOrder = -9.6;
+      ring.frustumCulled = false;
+      this.farRing = ring;
+      this.scene.add(ring);
+    }
+    // 雲: 立体雲（中景）＋高解像度スプライト（遠景・雲海）
     const cloudGroup = new THREE.Group();
-    const cloudTex = cloudTexture();
-    const addCloud = (x, y, z, w, opacity, tint = 0xffffff) => {
+    const cloudTexes = cloudTextures();
+    let cloudSeed = 17;
+    const crnd = () => (cloudSeed = (cloudSeed * 16807) % 2147483647) / 2147483647;
+    const addSpriteCloud = (x, y, z, w, opacity, tint = 0xffffff) => {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: cloudTex, color: tint, transparent: true, opacity,
-        depthWrite: false }));
+        map: cloudTexes[(crnd() * 3) | 0], color: tint, transparent: true,
+        opacity, depthWrite: false, rotation: (crnd() - 0.5) * 0.07 }));
       sp.position.set(x, y, z);
       sp.scale.set(w, w * 0.46, 1);
       sp.userData.baseX = x;
-      sp.userData.phase = Math.random() * 9;
+      sp.userData.baseY = y;
+      sp.userData.phase = crnd() * 9;
       cloudGroup.add(sp);
       return sp;
     };
-    for (let c = 0; c < 16; c++) {
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 28 + Math.random() * 28;
-      const depth = Math.random();
-      addCloud(Math.cos(ang) * rad, 4 - depth * 58, Math.sin(ang) * rad,
-        10 + Math.random() * 11 + depth * 7, 0.6 + Math.random() * 0.28,
-        depth > 0.7 ? 0xffe0ec : 0xffffff);
-    }
+    // 中景の2.5D雲平面（奥行き違いで10枚、シェーダー陰影＋
+    // ドリフト速度の差でパララックス。球集合雲は使わない）
+    const planeSpots = [
+      [-44, 9, -38, 19], [40, 13, -44, 21], [-54, -6, -26, 17], [52, -14, -34, 20],
+      [-48, -26, 2, 18], [56, -34, -10, 21], [-42, -42, -40, 20], [46, -50, -28, 22],
+      [4, 18, -64, 24], [-62, -20, -48, 22]
+    ];
+    planeSpots.forEach(([x, y, z, w], i) => {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.46),
+        cloudPlaneMaterial(cloudTexes[i % 3], 0.94,
+          y < -34 ? 0xe8d4ee : 0xe2dcf5));
+      plane.position.set(x, y, z);
+      plane.userData.baseX = x;
+      plane.userData.baseY = y;
+      plane.userData.phase = crnd() * 9;
+      plane.userData.drift = 1.4 + (70 - Math.hypot(x, z)) * 0.03;
+      this.cloudPlanes.push(plane);
+      this.scene.add(plane);
+    });
     // 遠景の大きな雲（空の奥行き）
-    for (let c = 0; c < 5; c++) {
-      const ang = c / 5 * Math.PI * 2 + 0.35;
-      addCloud(Math.cos(ang) * 98, 16 + (c % 3) * 9, Math.sin(ang) * 98,
-        44 + (c % 3) * 12, 0.45, 0xf2f8ff);
+    for (let c = 0; c < 6; c++) {
+      const ang = c / 6 * Math.PI * 2 + 0.35 + crnd() * 0.4;
+      addSpriteCloud(Math.cos(ang) * 128, 14 + crnd() * 26, Math.sin(ang) * 128,
+        52 + crnd() * 26, 0.5 + crnd() * 0.22, 0xf4f9ff);
     }
     // 雲海（海の上・最下層のはるか下）
-    for (let c = 0; c < 9; c++) {
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 16 + Math.random() * 46;
-      addCloud(Math.cos(ang) * rad, -66 - Math.random() * 4, Math.sin(ang) * rad,
-        16 + Math.random() * 14, 0.55, 0xfff0f4);
+    for (let c = 0; c < 8; c++) {
+      const ang = crnd() * Math.PI * 2;
+      const rad = 24 + crnd() * 62;
+      addSpriteCloud(Math.cos(ang) * rad, -63 - crnd() * 5, Math.sin(ang) * rad,
+        21 + crnd() * 17, 0.52 + crnd() * 0.26, 0xfff0f4);
     }
     this.clouds = cloudGroup;
     this.scene.add(cloudGroup);
-    // 鳥（羽ばたきながら周回）
-    const birdCols = [0xffffff, 0xffd6e7, 0xcfeaff, 0xfff3d6, 0xe4dcff];
+    // アリーナ周囲を漂う結晶と小岩（近景のディテール、統合1メッシュ）
+    {
+      const parts = [];
+      const rockGeo = cachedGeo("orbitRock", () => new THREE.IcosahedronGeometry(1, 0));
+      const crystalGeo = cachedGeo("orbitCrystal", () => new THREE.OctahedronGeometry(1, 0));
+      const crystalCols = [0xff8fb5, 0x63d6b8, 0xffc93c, 0x9a8ff0, 0x6fc7f5];
+      let oseed = 61;
+      const ornd = () => (oseed = (oseed * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < 34; i++) {
+        const ang = ornd() * Math.PI * 2;
+        const rad = 28.5 + ornd() * 7;
+        const x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+        const y = 3 - ornd() * 56;
+        if (i % 3 === 2) {
+          const s = 0.34 + ornd() * 0.4;
+          parts.push({ geo: crystalGeo, color: crystalCols[i % 5],
+            matrix: partMatrix(x, y, z, s * 0.55, s * 1.5, s * 0.55,
+              (ornd() - 0.5) * 0.7, ornd() * 3, (ornd() - 0.5) * 0.7) });
+          parts.push({ geo: crystalGeo, color: 0xffffff,
+            matrix: partMatrix(x + s * 0.3, y - s * 0.5, z, s * 0.3, s * 0.8, s * 0.3,
+              0.4, 0, -0.5) });
+        } else {
+          const s = 0.3 + ornd() * 0.55;
+          parts.push({ geo: rockGeo, color: i % 2 ? 0xa9836b : 0x9a8aa8,
+            matrix: partMatrix(x, y, z, s, s * 0.78, s, ornd() * 3, ornd() * 3, 0) });
+          parts.push({ geo: lowSphere(), color: 0x7ed6a5,
+            matrix: partMatrix(x, y + s * 0.62, z, s * 0.72, s * 0.3, s * 0.72) });
+        }
+      }
+      this.orbitDecor = mergePartsIndexed(parts, toonVertexMat());
+      this.orbitDecor.frustumCulled = false;
+      this.scene.add(this.orbitDecor);
+    }
+    // 鳥（羽ばたきながら周回。翼は付け根を軸に振る）
+    const birdCols = [0xffffff, 0xffd6e7, 0xcfeaff, 0xfff3d6, 0xe4dcff, 0xbfe8d8];
     for (let i = 0; i < 6; i++) {
       const bird = new THREE.Group();
       const bcol = birdCols[i % birdCols.length];
-      const wingGeo = cachedGeo("wing", () => new THREE.ConeGeometry(0.17, 0.95, 6));
-      const wl = new THREE.Mesh(wingGeo, mat(bcol));
-      const wr = new THREE.Mesh(wingGeo, mat(bcol));
-      wl.position.x = -0.46; wl.rotation.z = Math.PI / 2.3; wl.scale.z = 0.22;
-      wr.position.x = 0.46; wr.rotation.z = -Math.PI / 2.3; wr.scale.z = 0.22;
-      const bodyB = mergeParts([
-        { geo: unitSphere(), color: bcol,
-          matrix: partMatrix(0, 0, 0, 0.153, 0.14, 0.279) },
-        { geo: unitSphere(), color: 0xfff8ee,
-          matrix: partMatrix(0, -0.05, 0.06, 0.125, 0.11, 0.22) },
-        { geo: unitSphere(), color: bcol,
-          matrix: partMatrix(0, 0.1, 0.26, 0.13, 0.13, 0.13) },
-        { geo: cachedGeo("tailB", () => new THREE.ConeGeometry(0.16, 0.42, 6)),
-          color: bcol,
-          matrix: partMatrix(0, 0.02, -0.36, 1, 1, 0.3, -Math.PI / 2.2) },
-        { geo: cachedGeo("beakB", () => new THREE.ConeGeometry(0.07, 0.24, 8)),
+      const mkWing = (side) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.1, 0.1, 0.02);
+        const wingMesh = mergePartsIndexed([
+          { geo: unitSphere(), color: bcol,
+            matrix: partMatrix(side * 0.52, 0, 0, 0.58, 0.075, 0.27, 0, side * -0.18, 0) },
+          { geo: lowSphere(), color: new THREE.Color(bcol).multiplyScalar(0.82).getHex(),
+            matrix: partMatrix(side * 1.02, 0, -0.1, 0.3, 0.055, 0.19, 0, side * -0.35, 0) }
+        ], toonVertexMat());
+        pivot.add(wingMesh);
+        return pivot;
+      };
+      const wl = mkWing(-1), wr = mkWing(1);
+      const bodyParts = [
+        { geo: lowSphere(), color: bcol,
+          matrix: partMatrix(0, 0, 0, 0.17, 0.155, 0.31) },
+        { geo: lowSphere(), color: 0xfff8ee,
+          matrix: partMatrix(0, -0.055, 0.07, 0.14, 0.12, 0.24) },
+        { geo: lowSphere(), color: bcol,
+          matrix: partMatrix(0, 0.11, 0.28, 0.145, 0.145, 0.145) },
+        { geo: lowSphere(), color: 0xffc2d8,
+          matrix: partMatrix(-0.1, 0.06, 0.36, 0.045, 0.04, 0.04) },
+        { geo: lowSphere(), color: 0xffc2d8,
+          matrix: partMatrix(0.1, 0.06, 0.36, 0.045, 0.04, 0.04) },
+        { geo: cachedGeo("crestB", () => new THREE.ConeGeometry(0.05, 0.2, 8)),
+          color: 0xff8fb5,
+          matrix: partMatrix(0, 0.27, 0.24, 1, 1, 1, -0.5, 0, 0) },
+        { geo: cachedGeo("beakB", () => new THREE.ConeGeometry(0.07, 0.26, 10)),
           color: 0xff9d2e,
-          matrix: partMatrix(0, 0.08, 0.42, 1, 1, 1, Math.PI / 2) },
-        { geo: unitSphere(), color: 0x333a45,
-          matrix: partMatrix(-0.07, 0.15, 0.36, 0.028, 0.028, 0.028) },
-        { geo: unitSphere(), color: 0x333a45,
-          matrix: partMatrix(0.07, 0.15, 0.36, 0.028, 0.028, 0.028) }
-      ], new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp() }));
+          matrix: partMatrix(0, 0.09, 0.45, 1, 1, 1, Math.PI / 2) },
+        { geo: lowSphere(), color: 0x333a45,
+          matrix: partMatrix(-0.075, 0.16, 0.39, 0.03, 0.03, 0.03) },
+        { geo: lowSphere(), color: 0x333a45,
+          matrix: partMatrix(0.075, 0.16, 0.39, 0.03, 0.03, 0.03) },
+        { geo: lowSphere(), color: 0xffffff,
+          matrix: partMatrix(-0.085, 0.18, 0.415, 0.012, 0.012, 0.012) },
+        { geo: lowSphere(), color: 0xffffff,
+          matrix: partMatrix(0.065, 0.18, 0.415, 0.012, 0.012, 0.012) }
+      ];
+      // 尾羽3枚を扇状に
+      for (const ta of [-0.42, 0, 0.42])
+        bodyParts.push({ geo: lowSphere(), color: bcol,
+          matrix: partMatrix(Math.sin(ta) * 0.3, 0.03, -0.42 - Math.cos(ta) * 0.08,
+            0.09, 0.035, 0.3, -0.18, ta, 0) });
+      const bodyB = mergePartsIndexed(bodyParts, toonVertexMat());
       bird.add(wl, wr, bodyB);
-      bird.scale.setScalar(1.25);
-      bird.traverse((m) => { if (m.isMesh) m.castShadow = false; });
-      bird.userData = { wl, wr, phase: Math.random() * 9, rad: 24 + Math.random() * 14,
-        h: 3 + Math.random() * 9, speed: 0.05 + Math.random() * 0.04 };
+      bird.scale.setScalar(1.3);
+      bird.userData = { wl, wr, phase: Math.random() * 9,
+        rad: 23 + Math.random() * 17, h: 2 + Math.random() * 12,
+        speed: 0.045 + Math.random() * 0.04, dir: i % 3 === 2 ? -1 : 1 };
       this.birds.push(bird);
       this.scene.add(bird);
     }
-    for (let i = 0;i < 4; i++) {
+    // 遠くの鳥の群れ（V字編隊、Pointsで1ドロー）
+    {
+      const makeFlock = (x, y, z, scale) => {
+        const N = 17;
+        const pos = new Float32Array(N * 3);
+        for (let i = 0; i < N; i++) {
+          const row = Math.ceil(i / 2);
+          const side = i === 0 ? 0 : (i % 2 ? 1 : -1);
+          pos.set([side * row * 3.4, -row * 0.7 + (i % 3) * 0.4, -row * 2.6], i * 3);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+          size: 4.4 * scale, map: birdSilhouetteTexture(), transparent: true,
+          opacity: 0.8, depthWrite: false, sizeAttenuation: true }));
+        pts.position.set(x, y, z);
+        pts.frustumCulled = false;
+        this.scene.add(pts);
+        return pts;
+      };
+      this.farFlock = makeFlock(-70, 26, -105, 1);
+      this.farFlock2 = makeFlock(88, 12, -92, 0.72);
+    }
+    // 手続き生成の浮島（モデル到着までの仮表示。飾り付けも付ける）
+    for (let i = 0; i < 4; i++) {
       const ang = i / 4 * Math.PI * 2 + 0.6;
       const island = new THREE.Group;
-      const disc = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.5, 0.7, 24), mat(16774136));
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.5, 0.7, 36), mat(16774136));
       disc.castShadow = false;
       disc.receiveShadow = false;
       island.add(disc);
+      const rock = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.2, 24), mat(0xa9836b));
+      rock.rotation.x = Math.PI;
+      rock.position.y = -1.35;
+      rock.castShadow = false;
+      island.add(rock);
       const pad = ball(0.62, 16752326, 0, 0.42, 0.35);
       pad.scale.y = 0.4;
       island.add(pad);
@@ -8401,7 +9549,7 @@ class CatSurvivalGame {
         island.add(toe);
       }
       const trunk = new THREE.Mesh(
-        cachedGeo("trunk", () => new THREE.CylinderGeometry(0.13, 0.18, 0.9, 8)), mat(0x9a6a44));
+        cachedGeo("trunk", () => new THREE.CylinderGeometry(0.13, 0.18, 0.9, 12)), mat(0x9a6a44));
       trunk.position.set(1.25, 0.75, 0.9);
       trunk.castShadow = false;
       island.add(trunk);
@@ -8409,12 +9557,14 @@ class CatSurvivalGame {
       const leaf = ball(0.72, leafCols[i % 4], 1.25, 1.55, 0.9);
       leaf.scale.y = 0.85;
       const leaf2 = ball(0.48, leafCols[(i + 1) % 4], 0.85, 1.25, 1.15);
-      island.add(leaf, leaf2);
-      for (let f = 0; f < 5; f++) {
-        const fa = f / 5 * Math.PI * 2 + i;
-        island.add(ball(0.09, [0xff5d8f, 0xffc93c, 0xffffff][f % 3],
-          Math.cos(fa) * 1.55, 0.42, Math.sin(fa) * 1.55));
-      }
+      const leaf3 = ball(0.4, leafCols[(i + 2) % 4], 1.6, 1.2, 0.65);
+      island.add(leaf, leaf2, leaf3);
+      const dress = islandDressing(i);
+      dress.scale.setScalar(2.2);
+      dress.position.y = -1.85;
+      dress.rotation.y = i * 1.3;
+      island.add(dress);
+      if (dress.userData.spinner) this.spinners.push(dress.userData.spinner);
       island.position.set(Math.cos(ang) * 17.5, -2.9 - i * 8.7, Math.sin(ang) * 17.5);
       island.userData.baseY = island.position.y;
       island.userData.phase = i * 1.7;
@@ -8481,10 +9631,13 @@ class CatSurvivalGame {
     this.dummy.updateMatrix();
     this.tileTopMeshes[tile.layer].setMatrixAt(idx, this.dummy.matrix);
   }
-  // Blender造形の背景小物をアリーナ周囲へ。手続き生成の島と魚は差し替える
+  // Blender造形の背景小物をアリーナ周囲へ。手続き生成の島と魚は差し替える。
+  // 浮島には家・灯台・風車・鳥居・ピクニック・天文台の飾り付けを付け、
+  // ガーランドやバルーンで中景の密度を上げる
   addPropModels() {
     if (this.propsAdded || !modelTemplates.island) return;
     this.propsAdded = true;
+    this.spinners = [];
     for (const island of this.islands) this.scene.remove(island);
     this.islands = [];
     if (modelTemplates.fish) {
@@ -8501,6 +9654,16 @@ class CatSurvivalGame {
       fishGlow2.scale.setScalar(3.4);
       wrap.add(fishGlow2);
       wrap.add(fish);
+      // 泡の軌跡
+      this.fishBubbles = [];
+      for (let i = 0; i < 6; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: bubbleTexture(), transparent: true, opacity: 0.7,
+          depthWrite: false }));
+        sp.scale.setScalar(0.34 + (i % 3) * 0.14);
+        wrap.add(sp);
+        this.fishBubbles.push({ sp, phase: i / 6 });
+      }
       this.fish = wrap;
       this.scene.add(wrap);
     }
@@ -8523,54 +9686,105 @@ class CatSurvivalGame {
       }
       return o;
     };
-    // 浮島と肉球タワーは層の深さに合わせて階段状に
-    place(modelTemplates.island, -26, -7, -18, 2.4, 0.6);
-    place(modelTemplates.island, 27, -16, -14, 2.1, -0.8);
-    place(modelTemplates.island, -28, -25, 9, 2.6, 2.2);
-    place(modelTemplates.island, 25, -34, 16, 2.3, 1.4);
-    place(modelTemplates.island, -20, -44, -22, 2.5, 0.2);
-    place(modelTemplates.tower, 29, -9, -24, 2.8, -0.5);
-    place(modelTemplates.tower, -31, -30, -12, 2.5, 0.7);
+    // 浮島は層の深さに合わせて階段状に。飾り付けの種類を変えて
+    // どこを見ても違う景色になるようにする
+    const islandSpots = [
+      [-26, -7, -18, 2.4, 0.6, 0], [27, -16, -14, 2.1, -0.8, 1],
+      [-28, -25, 9, 2.6, 2.2, 2], [25, -34, 16, 2.3, 1.4, 3],
+      [-20, -44, -22, 2.5, 0.2, 4], [36, -6, -30, 2.0, 1.9, 5],
+      [-38, -34, -18, 2.2, -1.2, 1], [14, -52, -34, 2.7, 0.9, 0]
+    ];
+    for (const [x, y, z, sc, ry, variant] of islandSpots) {
+      const o = place(modelTemplates.island, x, y, z, sc, ry);
+      if (!o) continue;
+      const dress = islandDressing(variant);
+      o.add(dress);
+      if (dress.userData.spinner) this.spinners.push(dress.userData.spinner);
+    }
+    const towerSpots = [
+      [29, -9, -24, 2.8, -0.5], [-31, -30, -12, 2.5, 0.7],
+      [-34, -48, -30, 2.4, 0.3], [38, -40, 4, 2.2, -0.9]
+    ];
+    for (const [x, y, z, sc, ry] of towerSpots) {
+      const o = place(modelTemplates.tower, x, y, z, sc, ry);
+      if (!o) continue;
+      const lamp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: 0xffe9a8, transparent: true, opacity: 0.55,
+        blending: THREE.AdditiveBlending, depthWrite: false }));
+      lamp.position.set(0.3, 0.82, 0.55);
+      lamp.scale.setScalar(1.1);
+      o.add(lamp);
+    }
     // 虹は北側の背景に半透明で大きく1つ（空の虹と重ねて奥行きに）
-    const propRainbow = place(modelTemplates.rainbow, 2, -13, -42, 16, 0, false);
+    const propRainbow = place(modelTemplates.rainbow, 0, -14, -46, 17, 0, false);
     if (propRainbow) {
       propRainbow.traverse((m) => {
         if (m.isMesh) {
           m.material = m.material.clone();
           m.material.transparent = true;
-          m.material.opacity = 0.62;
+          m.material.opacity = 0.5;
           m.material.depthWrite = false;
         }
       });
-    }
-    // 毛糸玉
-    place(modelTemplates.yarn, -22, -13, 14, 2.5, 0.4);
-    place(modelTemplates.yarn, 27, -23, 7, 2.1, 1.2);
-    place(modelTemplates.yarn, -25, -38, 19, 2.7, 2.0);
-    // 肉球バルーン（浮島の合間に）
-    for (const [bx, by, bz, bcol] of [[-15, 2.5, -20, 0xff8fb5],
-        [17, -4, -24, 0x8fd3f9], [-24, -18, -4, 0xffc93c], [24, -26, -16, 0xb9a8e8]]) {
-      const balloon = new THREE.Group();
-      const pawParts = [{ geo: unitSphere(), color: bcol,
-        matrix: partMatrix(0, 0, 0, 0.89, 0.765, 0.468) }];
-      for (const [tx, ty] of [[-0.85, 0.72], [-0.3, 1.0], [0.3, 1.0], [0.85, 0.72]]) {
-        pawParts.push({ geo: unitSphere(), color: bcol,
-          matrix: partMatrix(tx, ty, 0, 0.289, 0.357, 0.187) });
+      for (const fx of [-16.5, 16.5]) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: cloudTexture(), transparent: true, opacity: 0.8,
+          depthWrite: false }));
+        sp.position.set(fx, -14.5, -45);
+        sp.scale.set(11, 5.1, 1);
+        sp.userData.baseY = -14.5;
+        sp.userData.phase = Math.random() * 6;
+        this.islands.push(sp);
+        this.scene.add(sp);
       }
-      balloon.add(mergeParts(pawParts,
-        new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp() })));
-      const string = new THREE.Mesh(
-        cachedGeo("balloonString", () => new THREE.CylinderGeometry(0.02, 0.02, 2.6, 5)),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }));
-      string.position.y = -2.1;
-      balloon.add(string);
+    }
+    // 毛糸玉（編み棒つき）
+    const yarnSpots = [
+      [-22, -13, 14, 2.5, 0.4], [27, -23, 7, 2.1, 1.2],
+      [-25, -38, 19, 2.7, 2.0], [-30, -6, -34, 1.9, 2.6]
+    ];
+    for (const [x, y, z, sc, ry] of yarnSpots) {
+      const o = place(modelTemplates.yarn, x, y, z, sc, ry);
+      if (!o) continue;
+      const needleGeo = cachedGeo("yarnNeedle",
+        () => new THREE.CylinderGeometry(0.022, 0.022, 1.15, 8));
+      const needles = mergePartsIndexed([
+        { geo: needleGeo, color: 0xd8b98a,
+          matrix: partMatrix(0.14, 0.78, 0.08, 1, 1, 1, 0.25, 0, 0.62) },
+        { geo: needleGeo, color: 0xd8b98a,
+          matrix: partMatrix(-0.08, 0.8, -0.04, 1, 1, 1, -0.2, 0, -0.55) },
+        { geo: unitSphere(), color: 0xff5d8f,
+          matrix: partMatrix(0.47, 1.24, 0.22, 0.055, 0.055, 0.055) },
+        { geo: unitSphere(), color: 0x63d6b8,
+          matrix: partMatrix(-0.38, 1.27, -0.15, 0.055, 0.055, 0.055) }
+      ], toonVertexMat());
+      o.add(needles);
+    }
+    // 肉球バルーン（浮島の合間に、籠つきで揺れる）
+    const balloonSpots = [
+      [-15, 2.5, -20, 0xff8fb5, 1.05], [17, -4, -24, 0x8fd3f9, 0.95],
+      [-24, -18, -4, 0xffc93c, 1.15], [24, -26, -16, 0xb9a8e8, 1.0],
+      [-9, 7, -32, 0x63d6b8, 0.85], [31, -13, -36, 0xff8fb5, 1.2],
+      [-33, -44, -8, 0x8fd3f9, 1.25]
+    ];
+    for (const [bx, by, bz, bcol, bs] of balloonSpots) {
+      const balloon = makePawBalloon(bcol);
       balloon.position.set(bx, by, bz);
+      balloon.scale.setScalar(bs);
+      balloon.rotation.y = (bx * 0.37) % 1.2 - 0.6;
       balloon.userData.baseY = by;
       balloon.userData.phase = Math.random() * 6;
-      balloon.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+      balloon.userData.sway = true;
       this.islands.push(balloon);
       this.scene.add(balloon);
     }
+    // ガーランド（島と塔・毛糸玉の間に三角旗を張る）
+    const garlands = [
+      [new THREE.Vector3(34.5, -3.4, -28.5), new THREE.Vector3(29, -3.2, -24), 1.6],
+      [new THREE.Vector3(-25, -4.2, -17), new THREE.Vector3(-29.5, -4.6, -32.5), 2.6],
+      [new THREE.Vector3(26.5, -12.8, -13), new THREE.Vector3(17, -2.2, -24), 2.2]
+    ];
+    for (const [a, b, sag] of garlands) this.scene.add(makeBunting(a, b, sag));
   }
   refreshModels() {
     this.spawnCats();
@@ -9023,7 +10237,7 @@ class CatSurvivalGame {
       } else if (avgFps > 57 && this.qualityLevel > -1 && this.qualityLevel < 3) {
         this.qualityLevel--;
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,
-          [1.65, 1.25, 1.1, 1.0][this.qualityLevel + 1]));
+          [1.5, 1.25, 1.1, 1.0][this.qualityLevel + 1]));
         this.resize(this.renderer.domElement.clientWidth || 390,
           this.renderer.domElement.clientHeight || 700);
       }
@@ -9166,23 +10380,73 @@ class CatSurvivalGame {
       for (const sp of this.clouds.children) {
         sp.position.x = sp.userData.baseX +
           Math.sin(now * 0.00012 + sp.userData.phase) * 2.2;
+        if (sp.userData.baseY !== undefined)
+          sp.position.y = sp.userData.baseY +
+            Math.sin(now * 0.00042 + sp.userData.phase * 1.7) * 0.55;
       }
     }
+    for (const plane of this.cloudPlanes) {
+      plane.quaternion.copy(this.camera.quaternion);
+      plane.position.x = plane.userData.baseX +
+        Math.sin(now * 0.0001 + plane.userData.phase) * plane.userData.drift;
+      plane.position.y = plane.userData.baseY +
+        Math.sin(now * 0.00038 + plane.userData.phase * 1.7) * 0.6;
+    }
+    if (this.farRing) this.farRing.rotation.y = now * 0.0000045;
     if (this.sparkles) {
       this.sparkles.rotation.y = now * 0.00002;
       this.sparkles.material.opacity = 0.55 + Math.sin(now * 0.0016) * 0.25;
     }
-    if (this.sea) this.sea.rotation.z = now * 0.000004;
-    for (const island of this.islands)
+    if (this.sparkles2) {
+      this.sparkles2.rotation.y = -now * 0.000016;
+      this.sparkles2.material.opacity = 0.45 + Math.sin(now * 0.0021 + 2) * 0.22;
+    }
+    if (this.petals) {
+      this.petals.rotation.y = now * 0.00003;
+      this.petals.position.y = Math.sin(now * 0.0006) * 0.8;
+    }
+    if (this.seaMat) this.seaMat.uniforms.uTime.value = now * 0.001;
+    if (_waterfallTex) _waterfallTex.offset.y = -(now * 0.00032 % 1);
+    for (const spinner of this.spinners)
+      spinner.rotation.z += frameDt * (spinner.userData.spinSpeed ?? 0.9);
+    if (this.orbitDecor) {
+      this.orbitDecor.rotation.y = now * 0.000028;
+      this.orbitDecor.position.y = Math.sin(now * 0.00045) * 0.45;
+    }
+    if (this.boats) {
+      this.boats.position.y = Math.sin(now * 0.0008) * 0.35;
+      this.boats.rotation.z = Math.sin(now * 0.00055) * 0.004;
+    }
+    if (this.farFlock) {
+      this.farFlock.position.x = -70 + Math.sin(now * 0.00005) * 16;
+      this.farFlock.position.y = 26 + Math.sin(now * 0.0007) * 1.6;
+    }
+    if (this.farFlock2) {
+      this.farFlock2.position.x = 88 - Math.sin(now * 0.00004 + 2) * 14;
+      this.farFlock2.position.y = 12 + Math.cos(now * 0.0006) * 1.4;
+    }
+    for (const b of this.fishBubbles) {
+      const t = (now * 0.00022 + b.phase) % 1;
+      b.sp.position.set(-1.15 - t * 2.4, 0.25 + t * 1.15 + Math.sin(now * 0.004 + b.phase * 9) * 0.08,
+        Math.sin(b.phase * 12) * 0.22);
+      b.sp.material.opacity = 0.72 * (1 - t);
+    }
+    for (const island of this.islands) {
       island.position.y = island.userData.baseY + Math.sin(now * 0.0007 + island.userData.phase) * 0.45;
+      if (island.userData.sway) {
+        island.rotation.z = Math.sin(now * 0.0009 + island.userData.phase) * 0.07;
+        island.rotation.x = Math.cos(now * 0.00074 + island.userData.phase) * 0.045;
+      }
+    }
     for (const bird of this.birds) {
       const u = bird.userData;
-      const a = now * 0.001 * u.speed * 10 + u.phase;
+      const a = now * 0.001 * u.speed * 10 * u.dir + u.phase;
       bird.position.set(Math.cos(a) * u.rad, u.h + Math.sin(now * 0.0016 + u.phase) * 1.1, Math.sin(a) * u.rad);
-      bird.rotation.y = -a;
-      const flap = Math.sin(now * 0.02 + u.phase * 3) * 0.75;
-      u.wl.rotation.z = Math.PI / 2.3 + flap;
-      u.wr.rotation.z = -Math.PI / 2.3 - flap;
+      bird.rotation.y = -a + (u.dir < 0 ? Math.PI : 0);
+      bird.rotation.z = u.dir * 0.14;
+      const flap = Math.sin(now * 0.02 + u.phase * 3) * 0.72;
+      u.wl.rotation.z = -(0.16 + flap);
+      u.wr.rotation.z = 0.16 + flap;
     }
     // 紙吹雪の継続噴射
     if (this.confettiT > 0) {
