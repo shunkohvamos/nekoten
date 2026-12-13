@@ -337,6 +337,17 @@
       }
       #room-code:focus { border-color: #3d8bfd; background: #fff; box-shadow: 0 0 0 4px rgba(61,139,253,0.2); outline: none; }
       #room-code::placeholder { color: #a9bcd2; letter-spacing: 3px; font-size: 20px; }
+      .name-row { display: flex; align-items: center; gap: 8px; justify-content: center; margin-bottom: 9px; }
+      .name-label { font-size: 13px; font-weight: 800; color: var(--ink-soft); white-space: nowrap; }
+      #player-name {
+        width: min(238px, 64vw); border: 3px solid #b9c9dd; border-radius: 14px;
+        padding: 7px 12px; font-family: inherit; font-size: 16px; font-weight: 800;
+        text-align: center; color: var(--ink); background: #f4f9ff;
+        -webkit-user-select: text; user-select: text;
+        transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+      }
+      #player-name:focus { border-color: var(--pink); background: #fff; box-shadow: 0 0 0 4px rgba(255,93,143,0.22); outline: none; }
+      #player-name::placeholder { color: #a9bcd2; font-size: 13.5px; font-weight: 700; }
       .room-btn {
         border-radius: 16px; border: 3px solid #fff; padding: 8px 18px; color: #fff;
         font-family: inherit; font-size: 16.5px; font-weight: 800; cursor: pointer; min-height: 52px;
@@ -390,7 +401,14 @@
         border-radius: 999px; padding: 0 9px; white-space: nowrap;
       }
       #lobby-players .p-badge + .p-badge { margin-left: 0; }
+      #lobby-players .p-name {
+        font-size: 14px; font-weight: 800; line-height: 1.25; max-width: 100%;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      #lobby-players li.me .p-name { color: var(--pink-deep); }
+      #lobby-players .p-breed { font-size: 11px; font-weight: 700; color: var(--ink-soft); line-height: 1.2; }
       #lobby-players .p-badge.ready { color: #0c7a55; background: #dcf7ec; border-color: #7fe3c6; }
+      #lobby-players .p-badge.wait { color: #5b6b82; background: #eef3fa; border-color: #c4d6e8; }
       #lobby-players .p-badge.off { color: #5b6b82; background: #eef3fa; border-color: #c4d6e8; }
       #lobby-ready.on { background: linear-gradient(180deg, #2fd598, #0c9a6c); }
 
@@ -678,6 +696,8 @@
         .code-cells span { width: 30px; height: 44px; font-size: 23px; }
         .room-btn { min-height: 46px; padding: 7px 13px; font-size: 15px; white-space: nowrap; }
         .room-note { font-size: 11px; line-height: 15px; margin-top: 6px; }
+        .name-row { margin-bottom: 7px; }
+        #player-name { padding: 5px 10px; font-size: 15px; }
         .keypad button { min-height: 40px; font-size: 18px; }
         .stats { font-size: 12.5px; min-height: 0; }
         /* ロビー・結果も横幅を使って低く */
@@ -946,6 +966,12 @@
           <p class="or-divider"><span>または友達と</span></p>
           <div class="room-card">
             <p class="room-title"><span class="vs">VS</span>部屋番号で対戦</p>
+            <div class="name-row">
+              <label class="name-label" for="player-name">ユーザー名</label>
+              <input id="player-name" type="text" maxlength="12" autocomplete="nickname"
+                enterkeyhint="done" placeholder="空欄なら自動で決まるよ"
+                aria-label="ユーザー名（12文字まで、空欄なら自動）" />
+            </div>
             <div class="room-row">
               <div class="code-wrap">
                 <div class="code-cells" id="code-cells" aria-hidden="true">
@@ -966,8 +992,8 @@
             </div>
             <p id="room-status" role="status"></p>
             <p class="room-note">
-              作る人は番号を決めて（空欄ならランダム）相手に伝えよう。
-              参加する人は同じ番号を入れて「参加する」。足りない分はCPU猫が入ります。
+              作る人も入る人も、ユーザー名を決めてから部屋へ（空欄なら猫っぽい名前が自動で付きます）。
+              名前は参加待ちロビーと、試合中の猫の頭上に表示されます。足りない分はCPU猫が入ります。
             </p>
           </div>
           <p class="stats hud-shadow" id="title-stats"></p>
@@ -6955,6 +6981,59 @@ function makeMarker() {
   g.userData.glow = glow;
   return g;
 }
+// 体力バー用の角丸テクスチャ（白地を色で染めて使う）
+var _barTex = null;
+function barTexture() {
+  if (_barTex) return _barTex;
+  const cv = document.createElement("canvas");
+  cv.width = 256; cv.height = 64;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(2, 2, 252, 60, 30);
+  else ctx.rect(2, 2, 252, 60);
+  ctx.fill();
+  _barTex = finishTex(new THREE.CanvasTexture(cv));
+  return _barTex;
+}
+// 頭上の名前プレート: 自分は金のプレート（逆三角形の上）、相手は濃紺のプレート
+function makeNameplate(text, isLocal) {
+  const fontPx = 58;
+  const font = "800 " + fontPx + "px \"M PLUS Rounded 1c\", \"Hiragino Maru Gothic ProN\", \"Hiragino Sans\", sans-serif";
+  const measure = document.createElement("canvas").getContext("2d");
+  measure.font = font;
+  const textW = Math.ceil(measure.measureText(text).width);
+  const cv = document.createElement("canvas");
+  cv.width = Math.max(170, textW + 76);
+  cv.height = 104;
+  const ctx = cv.getContext("2d");
+  const grad = ctx.createLinearGradient(0, 0, 0, cv.height);
+  if (isLocal) { grad.addColorStop(0, "#fff0b8"); grad.addColorStop(1, "#ffc93c"); }
+  else { grad.addColorStop(0, "rgba(43,64,105,0.92)"); grad.addColorStop(1, "rgba(22,36,64,0.92)"); }
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(5, 5, cv.width - 10, cv.height - 10, 46);
+  else ctx.rect(5, 5, cv.width - 10, cv.height - 10);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = isLocal ? "#ffffff" : "rgba(255,255,255,0.92)";
+  ctx.stroke();
+  ctx.font = font;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = isLocal ? "#6b4300" : "#ffffff";
+  ctx.fillText(text, cv.width / 2, cv.height / 2 + 3);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: finishTex(new THREE.CanvasTexture(cv)), transparent: true,
+    depthWrite: false, depthTest: !isLocal }));
+  const maxW = isLocal ? 2.9 : 2.4;
+  let h = isLocal ? 0.5 : 0.4;
+  let w = h * cv.width / cv.height;
+  if (w > maxW) { w = maxW; h = w * cv.height / cv.width; }
+  sp.scale.set(w, h, 1);
+  sp.renderOrder = isLocal ? 13 : 11;
+  return sp;
+}
 // 優勝の王冠
 function makeCrown() {
   const g = new THREE.Group();
@@ -7298,9 +7377,8 @@ function makeCatModel(i, breedIdx, isLocal, detail) {
   const eyes = [findNode(model, "eye_L_pivot"), findNode(model, "eye_R_pivot")]
     .filter(Boolean);
   // 目の大きさ: デカすぎるとキモく、小さすぎると可愛くない。
-  // 頭幅の約1割強・丸い瞳・大きなハイライトが、ぬいぐるみとして
-  // 一番可愛く見える中間のバランス（試合中の距離でも顔が読める）
-  const eyeScale = coat.name === "黒猫" ? 2.12 : coat.flatFace ? 2.05 : 2.15;
+  // 中間バランスから少しだけ小さくした大きさ（試合中の距離でも顔が読める）
+  const eyeScale = coat.name === "黒猫" ? 1.89 : coat.flatFace ? 1.83 : 1.92;
   const irisCol = new THREE.Color(coat.eye ?? 0xa8640f);
   const irisLight = irisCol.clone().offsetHSL(0, 0.04, 0.17).getHex();
   const irisDeep = irisCol.clone().offsetHSL(0, 0.08, -0.13).getHex();
@@ -7670,7 +7748,7 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
   const eyeZ = coat.flatFace ? 0.33 : coat.roundFace ? 0.42 : 0.4;
   const eyeX = coat.eyeSpread ?? 0.168;
   // モデル版と同じ中間バランス（小さすぎず、デカすぎない）
-  const eyeR = (coat.eyeR ?? 0.125) * 0.94;
+  const eyeR = (coat.eyeR ?? 0.125) * 0.84;
   const eyes = [];
   const lids = [];
   for (const s of [-1, 1]) {
@@ -7685,19 +7763,19 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
     eye.castShadow = false;
     headG.add(eye);
     eyes.push(eye);
-    const pupil = ball(0.052, 0x1d1410, s * eyeX, 0.0, eyeZ + 0.055);
+    const pupil = ball(0.047, 0x1d1410, s * eyeX, 0.0, eyeZ + 0.055);
     pupil.scale.set(0.85, 1.05, 0.4);
     pupil.castShadow = false;
     headG.add(pupil);
-    const lid = ball(eyeR + 0.008, coat.body, s * eyeX, 0.118, eyeZ + 0.014);
+    const lid = ball(eyeR + 0.008, coat.body, s * eyeX, 0.106, eyeZ + 0.014);
     lid.scale.set(1.05, 0.26, 0.5);
     lid.castShadow = false;
     headG.add(lid);
     lids.push(lid);
-    const shine = ball(0.033, 0xffffff, s * eyeX - 0.032, 0.05, eyeZ + 0.068);
+    const shine = ball(0.03, 0xffffff, s * eyeX - 0.029, 0.045, eyeZ + 0.068);
     shine.material = new THREE.MeshBasicMaterial({ color: 0xffffff });
     shine.castShadow = false;
-    const shine2 = ball(0.017, 0xffffff, s * eyeX + 0.04, -0.046, eyeZ + 0.068);
+    const shine2 = ball(0.015, 0xffffff, s * eyeX + 0.036, -0.041, eyeZ + 0.068);
     shine2.material = shine.material;
     shine2.castShadow = false;
     headG.add(shine, shine2);
@@ -10140,30 +10218,59 @@ class CatSurvivalGame {
       this.scene.remove(m);
     this.catMeshes = this.game.cats.map((cat, i) => {
       const m = makeCat(i, cat.breed, cat.isLocal, detailAll || cat.isLocal);
-      // 頭上体力バー（他猫用）と被弾の赤発光シェル
+      // 頭上体力バーと名前プレート、被弾の赤発光シェル。
+      // バーは暗い背景枠＋白（自分は金）の縁＋猫パンチ3発分の3分割目盛り。
+      const isLocalCat = i === this.localIndex;
       const bar = new THREE.Group();
+      const barTex = barTexture();
+      const barFrame = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: barTex, color: isLocalCat ? 0xffc93c : 0xffffff, transparent: true,
+        opacity: 0.95, depthWrite: false, depthTest: !isLocalCat }));
+      barFrame.scale.set(isLocalCat ? 1.38 : 1.3, isLocalCat ? 0.4 : 0.34, 1);
       const barBg = new THREE.Sprite(new THREE.SpriteMaterial({
-        color: 0x1c2c4c, transparent: true, opacity: 0.72, depthWrite: false }));
-      barBg.scale.set(1.14, 0.2, 1);
+        map: barTex, color: 0x101c33, transparent: true, opacity: 0.9,
+        depthWrite: false, depthTest: !isLocalCat }));
+      barBg.scale.set(1.24, 0.27, 1);
       const barFg = new THREE.Sprite(new THREE.SpriteMaterial({
-        color: 0x2fd66a, transparent: true, opacity: 0.95, depthWrite: false }));
+        map: barTex, color: 0x2fd66a, transparent: true, opacity: 0.98,
+        depthWrite: false, depthTest: !isLocalCat }));
       barFg.center.set(0, 0.5);
-      barFg.position.x = -0.53;
-      barFg.scale.set(1.06, 0.13, 1);
+      barFg.position.x = -0.57;
+      barFg.scale.set(1.14, 0.19, 1);
+      bar.add(barFrame, barBg, barFg);
+      for (const tx of [-0.19, 0.19]) {
+        const tick = new THREE.Sprite(new THREE.SpriteMaterial({
+          color: 0x101c33, transparent: true, opacity: 0.85,
+          depthWrite: false, depthTest: !isLocalCat }));
+        tick.position.x = tx;
+        tick.scale.set(0.035, 0.19, 1);
+        tick.renderOrder = 10;
+        bar.add(tick);
+      }
       const stunStar = new THREE.Sprite(new THREE.SpriteMaterial({
         map: starTexture(), color: 0xffc93c, transparent: true, opacity: 0.95,
-        depthWrite: false }));
-      stunStar.position.set(0, 0.34, 0);
+        depthWrite: false, depthTest: !isLocalCat }));
+      stunStar.position.set(isLocalCat ? 0.82 : 0, 0.36, 0);
       stunStar.scale.setScalar(0.42);
       stunStar.visible = false;
+      barFrame.renderOrder = 7;
       barBg.renderOrder = 8;
       barFg.renderOrder = 9;
       stunStar.renderOrder = 10;
-      bar.add(barBg, barFg, stunStar);
+      bar.add(stunStar);
       bar.position.y = 2.28;
       bar.renderOrder = 8;
       bar.visible = false;
       m.add(bar);
+      // 名前プレートは人間席だけ（CPU猫には付けない）。
+      // 自分は金の逆三角形の上、相手は体力バーの上。
+      if (this.humanSeats.has(i) && cat.name) {
+        const plate = makeNameplate(cat.name, isLocalCat);
+        plate.position.y = isLocalCat ? 3.72 : 2.8;
+        plate.visible = false;
+        m.add(plate);
+        m.userData.nameplate = plate;
+      }
       const flashShell = new THREE.Mesh(unitSphere(),
         new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true,
           opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -11070,16 +11177,22 @@ class CatSurvivalGame {
       // 頭上体力バーと被弾の赤発光
       const hpBar = mesh.userData.hpBar;
       if (hpBar) {
-        const showBar = cat.alive && i !== this.localIndex &&
-          game.phase !== "title";
+        const showBar = cat.alive && game.phase !== "title";
         hpBar.visible = showBar;
+        const plate = mesh.userData.nameplate;
+        if (plate) {
+          plate.visible = showBar;
+          // 自分のプレートは金の逆三角形と一緒にふわふわさせる
+          if (i === this.localIndex)
+            plate.position.y = 3.72 + Math.sin(now * 0.006) * 0.14;
+        }
         if (showBar) {
           // 親（猫の向き）の回転を打ち消してカメラ正対にする
           const pq = this._tmpQuat ??= new THREE.Quaternion();
           mesh.getWorldQuaternion(pq);
           hpBar.quaternion.copy(pq.invert().multiply(this.camera.quaternion));
           const ratio = Math.max(0, Math.min(1, (cat.hp ?? HP_MAX) / HP_MAX));
-          mesh.userData.hpBarFg.scale.x = Math.max(0.001, 1.06 * ratio);
+          mesh.userData.hpBarFg.scale.x = Math.max(0.001, 1.14 * ratio);
           mesh.userData.hpBarFg.material.color.setHSL(ratio * 0.36, 0.85, 0.52);
           const stunned = (cat.hpStun ?? 0) > 0;
           mesh.userData.stunStar.visible = stunned;
@@ -11266,6 +11379,7 @@ const resultTip = $("result-tip");
 const resultStats = $("result-stats");
 const againBtn = $("again");
 const roomCodeInput = $("room-code");
+const playerNameInput = $("player-name");
 const roomStatus = $("room-status");
 const lobbyEl = $("lobby-screen");
 const lobbyCode = $("lobby-code");
@@ -11624,14 +11738,14 @@ function breedFaceSVG(i) {
   // 丸い瞳孔と大きなハイライト、少し寄せて少し低い位置
   const eyeY = faceCy - 1.0;
   const eyeDx = f.persian ? 11.8 : 10.6;
-  const eyeR = f.persian ? 5.5 : 5.3;
+  const eyeR = f.persian ? 4.9 : 4.7;
   const eye = (cx) =>
     '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="' + (eyeR + 0.55) + '" ry="' + (eyeR + 0.95) + '" fill="#2b1a12"/>' +
     '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="' + eyeR + '" ry="' + (eyeR + 0.7) + '" fill="' + f.eye + '"/>' +
     '<ellipse cx="' + cx + '" cy="' + (eyeY + 0.8) + '" rx="' + (eyeR - 1.6) + '" ry="' + (eyeR - 0.9) + '" fill="#ffffff" opacity="0.22"/>' +
-    '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="2.05" ry="3.3" fill="#1a100c"/>' +
-    '<circle cx="' + (cx - 1.9) + '" cy="' + (eyeY - 2.3) + '" r="1.6" fill="#ffffff"/>' +
-    '<circle cx="' + (cx + 2.1) + '" cy="' + (eyeY + 2.6) + '" r="0.9" fill="#ffffff"/>' +
+    '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="1.85" ry="2.95" fill="#1a100c"/>' +
+    '<circle cx="' + (cx - 1.7) + '" cy="' + (eyeY - 2.0) + '" r="1.45" fill="#ffffff"/>' +
+    '<circle cx="' + (cx + 1.9) + '" cy="' + (eyeY + 2.3) + '" r="0.8" fill="#ffffff"/>' +
     '<path d="M' + (cx - eyeR - 0.4) + ' ' + (eyeY - 3) + ' Q' + cx + ' ' + (eyeY - eyeR - 3) + ' ' + (cx + eyeR + 0.4) + ' ' + (eyeY - 3) + '" stroke="' + line + '" stroke-width="1.9" fill="none" stroke-linecap="round"/>';
   const muzzleCy = faceCy + 9.5;
   const mouthCol = f.siamese ? "#f2d8c8" : line;
@@ -11933,7 +12047,8 @@ function matchConfig(roster, mySeat) {
     if (human) {
       humans.push(seat);
       breeds.push(human.breed);
-      names.push(seat === mySeat ? "あなた" : BREEDS[human.breed].name + "P" + (seat + 1));
+      names.push((human.name || "").trim() ||
+        (seat === mySeat ? "あなた" : BREEDS[human.breed].name + "P" + (seat + 1)));
     } else {
       breeds.push(BOT_BREEDS[seat % BOT_BREEDS.length]);
       names.push(NAMES[seat]);
@@ -11943,7 +12058,7 @@ function matchConfig(roster, mySeat) {
 }
 
 function startSolo() {
-  const cfg = matchConfig([{ seat: 0, breed: selectedBreed }], 0);
+  const cfg = matchConfig([{ seat: 0, breed: selectedBreed, name: ensureMyName() }], 0);
   setScreen("racing");
   game.startGame(Math.random() * 1e9 | 0, { mode: "solo", localIndex: 0, ...cfg });
   syncInput();
@@ -12000,14 +12115,18 @@ function maybeSendFinish() {
   sendNet({ t: "finish", placements });
 }
 
+function seatName(seat) {
+  const entry = net.roster.find((e) => e.seat === seat);
+  return (entry?.name || "").trim() || "P" + (seat + 1);
+}
 function onAiChanged(prev) {
   for (const seat of net.aiSeats) {
     if (!prev.has(seat) && seat !== net.seat)
-      showMessage("P" + (seat + 1) + "が切断。CPU猫が引き継ぎました", 1.6);
+      showMessage(seatName(seat) + "が切断。CPU猫が引き継ぎました", 1.6);
   }
   for (const seat of prev) {
     if (!net.aiSeats.has(seat) && seat !== net.seat)
-      showMessage("P" + (seat + 1) + "が戻ってきました", 1.2);
+      showMessage(seatName(seat) + "が戻ってきました", 1.2);
   }
   maybeSendFinish(); // ホストが離脱していたら次の席が終了を申告する
 }
@@ -12122,8 +12241,12 @@ function renderLobby() {
     if (!entry) {
       li.className = "cpu-row";
       const label = document.createElement("span");
+      label.className = "p-name";
       label.textContent = "CPU猫";
-      li.append(slot, label);
+      const sub = document.createElement("span");
+      sub.className = "p-breed";
+      sub.textContent = "空き席を補充";
+      li.append(slot, label, sub);
     } else {
       const isMe = seat === net.seat;
       if (isMe) li.className = "me";
@@ -12131,14 +12254,21 @@ function renderLobby() {
       dot.className = "p-face";
       dot.innerHTML = breedFaceSVG(entry.breed);
       const label = document.createElement("span");
-      label.textContent = BREEDS[entry.breed].name;
-      li.append(dot, slot, label);
+      label.className = "p-name";
+      label.textContent = (entry.name || "").trim() ||
+        (isMe ? "あなた" : BREEDS[entry.breed].name + "P" + (seat + 1));
+      label.title = label.textContent;
+      const sub = document.createElement("span");
+      sub.className = "p-breed";
+      sub.textContent = BREEDS[entry.breed].name;
+      li.append(dot, slot, label, sub);
       const badges = [];
       if (entry.host && isMe) badges.push(["ホスト・あなた", ""]);
       else if (entry.host) badges.push(["ホスト", ""]);
       else if (isMe) badges.push(["あなた", ""]);
       if (!entry.connected) badges.push(["切断中", "off"]);
       else if (entry.ready) badges.push(["準備OK", "ready"]);
+      else badges.push(["準備中", "wait"]);
       for (const [text, cls] of badges) {
         const badge = document.createElement("span");
         badge.className = "p-badge" + (cls ? " " + cls : "");
@@ -12247,9 +12377,43 @@ function onSocketClose() {
   net.reconnectDelay = Math.min(8000, net.reconnectDelay * 2);
   net.reconnectTimer = window.setTimeout(() => {
     if (net.intentionalClose || !net.token) return;
-    openSocket({ token: net.token, breed: selectedBreed });
+    openSocket({ token: net.token, breed: selectedBreed, name: cleanPlayerName(playerNameInput.value) });
   }, delay);
 }
+
+// ---- ユーザー名（部屋を作る側も入る側も。空欄なら猫っぽい名前を自動で） ----
+const AUTO_CAT_NAMES = [
+  "ぽんず", "きなこ", "あずき", "だいふく", "もなか", "わらび", "さくら", "うめ",
+  "つくね", "ちくわ", "ぷりん", "まろん", "ここあ", "みるく", "らて", "そらまめ",
+  "くるみ", "あんず", "ゆず", "もち"
+];
+function cleanPlayerName(v) {
+  return String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 12);
+}
+function ensureMyName() {
+  let name = cleanPlayerName(playerNameInput.value);
+  if (!name) {
+    name = AUTO_CAT_NAMES[Math.floor(Math.random() * AUTO_CAT_NAMES.length)];
+    playerNameInput.value = name;
+  }
+  try { localStorage.setItem("nekoten-username", name); } catch {}
+  return name;
+}
+try {
+  const savedName = cleanPlayerName(localStorage.getItem("nekoten-username"));
+  if (savedName) playerNameInput.value = savedName;
+} catch {}
+playerNameInput.addEventListener("input", () => {
+  try {
+    const v = cleanPlayerName(playerNameInput.value);
+    if (v) localStorage.setItem("nekoten-username", v);
+    else localStorage.removeItem("nekoten-username");
+  } catch {}
+});
+playerNameInput.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Enter") playerNameInput.blur();
+});
 
 function connectRoom(code, create, autoCode = false) {
   cleanupNet();
@@ -12260,7 +12424,7 @@ function connectRoom(code, create, autoCode = false) {
   roomStatus.textContent = create
     ? "部屋" + code + "を作成中…"
     : "部屋" + code + "に接続中…";
-  openSocket({ create, breed: selectedBreed });
+  openSocket({ create, breed: selectedBreed, name: ensureMyName() });
   net.joinTimer = window.setTimeout(() => {
     if (!net.welcomed) {
       backToTitle(create
