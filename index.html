@@ -6691,17 +6691,17 @@ function fabricTexture() {
   // 毛羽の短いストローク
   ctx.lineCap = "round";
   // 毛足の流れ: ほぼ縦方向にそろえた短いストロークで、布より毛並みに寄せる
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < 9000; i++) {
     const x = rnd() * 512, y = rnd() * 512;
-    const a = Math.PI / 2 + (rnd() - 0.5) * 0.85, len = 4 + rnd() * 6;
-    ctx.strokeStyle = rnd() < 0.45 ? "rgba(115,85,72,0.075)" : "rgba(255,255,255,0.46)";
-    ctx.lineWidth = 1.05;
+    const a = Math.PI / 2 + (rnd() - 0.5) * 0.7, len = 7 + rnd() * 11;
+    ctx.strokeStyle = rnd() < 0.5 ? "rgba(96,64,48,0.14)" : "rgba(255,255,255,0.55)";
+    ctx.lineWidth = 1.25;
     ctx.beginPath(); ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
   }
   _fabricTex = new THREE.CanvasTexture(cv);
   _fabricTex.wrapS = _fabricTex.wrapT = THREE.RepeatWrapping;
-  _fabricTex.repeat.set(4.5, 4.5);
+  _fabricTex.repeat.set(3.2, 3.2);
   finishTex(_fabricTex);
   return _fabricTex;
 }
@@ -7621,11 +7621,11 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
   const lightCoat = coat.name === "白猫" || coat.name === "ペルシャ";
   const soft = (hex, amt) => new THREE.Color(hex)
     .lerp(new THREE.Color(0xfff6ea), amt).getHex();
-  const fur = soft(coat.body, darkCoat ? 0.1 : lightCoat ? 0.04 : coat.fluffy ? 0.07 : 0.14);
-  const furLight = soft(coat.body, darkCoat ? 0.16 : 0.2);
+  const fur = soft(coat.body, darkCoat ? 0.05 : lightCoat ? 0.02 : coat.fluffy ? 0.03 : 0.05);
+  const furLight = soft(coat.body, darkCoat ? 0.1 : 0.12);
   const cream = soft(coat.belly, 0.08);
   const stripeCol = new THREE.Color(coat.stripe)
-    .lerp(new THREE.Color(fur), 0.28).getHex();
+    .lerp(new THREE.Color(fur), 0.14).getHex();
   const outlineCol = darkCoat ? 0x2e2a3e : 0x7a4a52;
   const slim = coat.slim ?? 1;
   const fluffy = coat.fluffy || coat.mane;
@@ -7639,13 +7639,13 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
     m.castShadow = false;
     return m;
   };
-  const outlineOf = (parts, grow = 1.035) => {
+  const outlineOf = (parts, grow = 1.024) => {
     const m = mergeParts(parts.map((p) => ({
       geo: p.geo, color: outlineCol,
       matrix: p.matrix.clone().multiply(
         new THREE.Matrix4().makeScale(grow, grow, grow))
     })), new THREE.MeshBasicMaterial({
-      color: outlineCol, side: THREE.BackSide, transparent: true, opacity: 0.5 }));
+      color: outlineCol, side: THREE.BackSide, transparent: true, opacity: 0.34 }));
     m.castShadow = false;
     return m;
   };
@@ -7656,7 +7656,7 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
     P(fur, -0.3 * slim, 0.34, -0.24, 0.2, 0.24, 0.24),   // 後ろ脚の付け根（お尻）
     P(fur, 0.3 * slim, 0.34, -0.24, 0.2, 0.24, 0.24),
     P(cream, 0, 0.38, 0.2, 0.27 * slim, 0.3, 0.24),      // お腹
-    P(cream, 0, 0.62, 0.24, 0.24 * slim, 0.22, 0.18)     // 胸
+    P(cream, 0, 0.62, 0.26, 0.28 * slim, 0.26, 0.2)      // 白い胸
   ];
   if (coat.pattern === "tabby") {
     // 背中の縞は柔らかい弧3本（硬い棒にしない）
@@ -7695,21 +7695,28 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
 
   // ---- 頭: 大きく丸く、頬と口元ぷっくり ----
   const headG = new THREE.Group();
-  headG.position.set(0, 0.96, 0.1);
+  headG.position.set(0, 0.99, 0.1);
   bodyG.add(headG);
   const hr = coat.headR ?? 1;
-  const headW = (coat.flatFace ? 0.55 : 0.5) * hr;
-  const headH = (coat.flatFace ? 0.41 : 0.43) * hr;
+  const headW = (coat.flatFace ? 0.59 : 0.555) * hr;
+  const headH = (coat.flatFace ? 0.43 : 0.465) * hr;
   const muzzleCol = coat.pattern === "point" ? soft(coat.stripe, 0.18)
     : soft(coat.muzzle ?? coat.belly, 0.06);
   const headParts = [
-    P(fur, 0, 0, 0, headW, headH, 0.46),
-    P(furLight, -0.33, -0.22, 0.18, 0.21, 0.18, 0.19),  // 頬
-    P(furLight, 0.33, -0.22, 0.18, 0.21, 0.18, 0.19),
-    P(fur, 0, 0.34, 0.08, 0.26, 0.18, 0.3),              // 頭頂の丸み
-    P(muzzleCol, -0.1, -0.25, 0.36, 0.135, 0.11, 0.12), // 口元2玉
-    P(muzzleCol, 0.1, -0.25, 0.36, 0.135, 0.11, 0.12),
-    P(muzzleCol, 0, -0.34, 0.3, 0.14, 0.1, 0.12)         // 顎
+    P(fur, 0, 0, 0, headW, headH, 0.48),
+    P(furLight, -0.36, -0.24, 0.18, 0.23, 0.2, 0.2),    // 頬（ぷっくり）
+    P(furLight, 0.36, -0.24, 0.18, 0.23, 0.2, 0.2),
+    P(fur, 0, 0.36, 0.08, 0.27, 0.19, 0.31),             // 頭頂の丸み
+    P(muzzleCol, -0.115, -0.26, 0.38, 0.155, 0.125, 0.13), // 白い口元2玉
+    P(muzzleCol, 0.115, -0.26, 0.38, 0.155, 0.125, 0.13),
+    P(muzzleCol, 0, -0.37, 0.31, 0.17, 0.11, 0.13),     // 顎
+    // 頬の毛束: 横へ張る毛の房でぬいぐるみの毛並みを出す
+    P(fur, -0.5, -0.12, 0.08, 0.13, 0.2, 0.16, 0, 0, 0.35),
+    P(fur, 0.5, -0.12, 0.08, 0.13, 0.2, 0.16, 0, 0, -0.35),
+    P(furLight, -0.47, -0.3, 0.14, 0.11, 0.15, 0.14, 0, 0, 0.5),
+    P(furLight, 0.47, -0.3, 0.14, 0.11, 0.15, 0.14, 0, 0, -0.5),
+    P(muzzleCol, -0.3, -0.36, 0.24, 0.19, 0.13, 0.15),
+    P(muzzleCol, 0.3, -0.36, 0.24, 0.19, 0.13, 0.15)
   ];
   if (coat.pattern === "tuxedo") {
     headParts.push(P(0xffffff, 0, 0.12, 0.4, 0.13, 0.3, 0.12, -0.25, 0, 0));
@@ -7738,15 +7745,16 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
   const earSize = (coat.earSize ?? 1) * (coat.flatFace ? 0.82 : 1.02);
   for (const s of [-1, 1]) {
     const earG = new THREE.Group();
-    earG.position.set(s * 0.37, 0.3, -0.03);
-    earG.rotation.z = -s * 0.34;
+    earG.position.set(s * 0.38, 0.32, -0.03);
+    earG.rotation.z = -s * 0.27;
     const earCol = coat.pattern === "point" ? soft(coat.stripe, 0.1)
       : coat.pattern === "calico" ? (s < 0 ? 0xe89a4e : 0x4a4a58) : fur;
     const earParts = [
-      P(earCol, 0, 0.08 * earSize, 0, 0.16 * earSize, 0.18 * earSize, 0.085),
-      P(earCol, s * 0.015, 0.23 * earSize, 0, 0.07 * earSize, 0.11 * earSize, 0.06),
-      P(soft(coat.innerEar ?? 0xffb3c8, 0.15), 0, 0.1 * earSize, 0.06,
-        0.07 * earSize, 0.1 * earSize, 0.032)
+      P(earCol, 0, 0.09 * earSize, 0, 0.17 * earSize, 0.2 * earSize, 0.09),
+      P(earCol, s * 0.015, 0.29 * earSize, 0, 0.055 * earSize, 0.15 * earSize, 0.055),
+      P(earCol, -s * 0.1, 0.2 * earSize, -0.01, 0.06, 0.13, 0.06, 0, 0, s * 0.4),
+      P(0xffb3c8, 0, 0.13 * earSize, 0.065,
+        0.075 * earSize, 0.12 * earSize, 0.035)
     ];
     earG.add(outlineOf([earParts[0], earParts[1]], 1.06), merged(earParts));
     if (coat.earTuft) {
@@ -7764,72 +7772,85 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
   }
   const earBaseX = coat.ears === "fold" ? 1.05 : 0;
 
-  // ---- 目: 黒ビーズ調の中サイズ（デカすぎず小さすぎず） ----
+  // ---- 目: 参照と同じ大きな丸い目。白目の中に虹彩と大きな瞳孔、
+  // ハイライト複数でうるうるさせる（黒ビーズ調はやめる） ----
   const eyes = [];
   const eyeY = -0.02;
-  const eyeX = coat.flatFace ? 0.21 : 0.195;
-  const eyeZ = coat.flatFace ? 0.4 : 0.425;
-  const irisCol = new THREE.Color(coat.eye ?? 0xa8640f);
-  const irisLight = irisCol.clone().offsetHSL(0, 0.05, 0.2).getHex();
+  const eyeX = coat.flatFace ? 0.215 : 0.21;
+  const eyeZ = coat.flatFace ? 0.43 : 0.455;
+  const irisCol = new THREE.Color(coat.eye ?? 0x8a5416);
+  const irisDark = irisCol.clone().offsetHSL(0, 0.08, -0.16).getHex();
+  const irisLight = irisCol.clone().offsetHSL(0, 0.06, 0.14).getHex();
   for (const s of [-1, 1]) {
     const eyeG = new THREE.Group();
     eyeG.position.set(s * eyeX, eyeY, eyeZ);
-    eyeG.rotation.y = s * 0.18;
+    eyeG.rotation.y = s * 0.16;
     const eyeParts = [
-      P(0x2a1a14, 0, 0, 0, 0.07, 0.086, 0.042),
-      P(irisLight, 0, -0.04, 0.03, 0.046, 0.042, 0.022),
-      P(0x1a100c, 0, 0.004, 0.038, 0.032, 0.054, 0.02),
-      P(0xffffff, -0.024, 0.034, 0.054, 0.021, 0.021, 0.01),
-      P(0xffffff, 0.032, -0.042, 0.055, 0.013, 0.013, 0.008)
+      P(0xffffff, 0, 0, 0, 0.106, 0.114, 0.052),              // 白目
+      P(0x3a2418, 0, 0.002, 0.02, 0.09, 0.096, 0.046),        // 虹彩の縁
+      P(irisDark, 0, 0.004, 0.03, 0.084, 0.09, 0.044),        // 虹彩
+      P(irisLight, 0, -0.032, 0.05, 0.062, 0.05, 0.03),       // 虹彩の下の明るさ
+      P(0x1c110a, 0, 0.006, 0.058, 0.053, 0.059, 0.034),      // 大きな瞳孔
+      P(0xffffff, -0.03, 0.038, 0.088, 0.029, 0.029, 0.014),  // ハイライト大
+      P(0xffffff, 0.036, -0.04, 0.09, 0.015, 0.015, 0.01),    // ハイライト小
+      P(0xffffff, -0.052, -0.018, 0.082, 0.009, 0.009, 0.008)
     ];
     eyeG.add(mergeParts(eyeParts,
       new THREE.MeshBasicMaterial({ vertexColors: true })));
     const lidArc = new THREE.Mesh(
-      cachedGeo("lidArc", () => new THREE.TorusGeometry(0.07, 0.01, 6, 18, Math.PI)),
-      new THREE.MeshBasicMaterial({ color: darkCoat ? 0x14121e : 0x5a3542 }));
-    lidArc.position.set(0, 0.035, 0.045);
-    lidArc.scale.set(1, 1.15, 1);
+      cachedGeo("lidArcBig", () => new THREE.TorusGeometry(0.104, 0.014, 6, 20, Math.PI)),
+      new THREE.MeshBasicMaterial({ color: darkCoat ? 0x14121e : 0x4a2c20 }));
+    lidArc.position.set(0, 0.045, 0.055);
+    lidArc.scale.set(1, 1.08, 1);
     lidArc.castShadow = false;
     eyeG.add(lidArc);
     headG.add(eyeG);
     eyes.push(eyeG);
   }
 
-  // 鼻・口・チーク・ひげ
-  const noseZ = coat.flatFace ? 0.47 : 0.5;
+  // 鼻・口・ひげ: ピンクの鼻と、舌と小さな牙の見える開いた笑顔
+  const noseZ = coat.flatFace ? 0.5 : 0.53;
   const faceParts = [
-    P(coat.noseColor ?? 0xff8fab, 0, -0.17, noseZ, 0.05, 0.034, 0.03)
+    P(coat.noseColor ?? 0xff8fab, 0, -0.185, noseZ, 0.068, 0.046, 0.036),
+    P(0xffc2d4, -0.02, -0.168, noseZ + 0.026, 0.02, 0.012, 0.01)
   ];
   headG.add(mergeParts(faceParts,
     new THREE.MeshBasicMaterial({ vertexColors: true })));
+  const smileParts = [
+    P(0x6e2f35, 0, -0.315, noseZ - 0.028, 0.135, 0.072, 0.05),  // 口の中
+    P(0xff8fb5, 0, -0.342, noseZ + 0.005, 0.085, 0.045, 0.038), // 舌
+    P(0xffb3c8, 0, -0.338, noseZ + 0.032, 0.045, 0.022, 0.018), // 舌の明るさ
+    P(0xffffff, -0.066, -0.275, noseZ + 0.005, 0.017, 0.028, 0.014), // 牙
+    P(0xffffff, 0.066, -0.275, noseZ + 0.005, 0.017, 0.028, 0.014),
+    P(0xffffff, -0.05, -0.378, noseZ + 0.008, 0.012, 0.015, 0.011),
+    P(0xffffff, 0.05, -0.378, noseZ + 0.008, 0.012, 0.015, 0.011)
+  ];
+  headG.add(mergeParts(smileParts,
+    new THREE.MeshBasicMaterial({ vertexColors: true })));
   const mouthCol = darkCoat ? 0xffc2d4 : 0x8a5540;
   for (const s of [-1, 1]) {
-    const mouth = new THREE.Mesh(
-      cachedGeo("mouthArc", () => new THREE.TorusGeometry(0.045, 0.012, 6, 14, Math.PI)),
+    const crease = new THREE.Mesh(
+      cachedGeo("smileCrease", () => new THREE.TorusGeometry(0.05, 0.01, 6, 12, Math.PI * 0.7)),
       new THREE.MeshBasicMaterial({ color: mouthCol }));
-    mouth.position.set(s * 0.045, -0.245, noseZ - 0.015);
-    mouth.rotation.z = Math.PI;
-    mouth.castShadow = false;
-    headG.add(mouth);
+    crease.position.set(s * 0.13, -0.305, noseZ - 0.045);
+    crease.rotation.z = s > 0 ? Math.PI * 1.05 : Math.PI * 0.25;
+    crease.castShadow = false;
+    headG.add(crease);
   }
-  const blushParts = [-1, 1].map((s) =>
-    P(0xffa4bc, s * 0.4, -0.16, 0.3, 0.1, 0.055, 0.04, 0, -s * 0.6, 0));
-  headG.add(mergeParts(blushParts, new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, opacity: darkCoat ? 0.3 : 0.42 })));
-  const whiskerCol = darkCoat ? 0xffffff : lightCoat ? 0xc9a189 : 0xfff3e0;
+  const whiskerCol = darkCoat ? 0xffffff : lightCoat ? 0xc9a189 : 0xfff6ea;
   const whiskerParts = [];
   for (const s of [-1, 1])
-    for (let w = 0; w < 2; w++)
-      whiskerParts.push(P(whiskerCol, s * 0.42, -0.14 - w * 0.07, 0.34,
-        0.11, 0.006, 0.006, 0, -s * 0.35, s * (0.14 - w * 0.3)));
+    for (let w = 0; w < 3; w++)
+      whiskerParts.push(P(whiskerCol, s * 0.44, -0.16 - w * 0.055, 0.36,
+        0.13, 0.005, 0.005, 0, -s * 0.35, s * (0.16 - w * 0.22)));
   headG.add(mergeParts(whiskerParts, new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.75 })));
-  const mouthO = ball(0.042, 0x7a3b4a, 0, -0.27, noseZ);
-  mouthO.scale.set(0.85, 1.1, 0.4);
+    vertexColors: true, transparent: true, opacity: 0.8 })));
+  const mouthO = ball(0.05, 0x6e2f35, 0, -0.3, noseZ - 0.04);
+  mouthO.scale.set(0.85, 1.15, 0.45);
   mouthO.castShadow = false;
   mouthO.visible = false;
-  const tongue = ball(0.05, 0xff8fb5, 0, -0.31, noseZ - 0.02);
-  tongue.scale.set(0.9, 0.45, 0.6);
+  const tongue = ball(0.062, 0xff8fb5, 0, -0.35, noseZ - 0.03);
+  tongue.scale.set(0.95, 0.55, 0.6);
   tongue.castShadow = false;
   tongue.visible = false;
   headG.add(mouthO, tongue);
@@ -7858,6 +7879,13 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
         0.008, 0.035, 0.008, 0.5, 0, 0));
     legG.add(mergeParts(toeParts,
       new THREE.MeshBasicMaterial({ vertexColors: true })));
+    if (front) {
+      const padParts = [P(0xffa4bc, 0, -0.27 * legLen, 0.16, 0.05, 0.035, 0.03),
+        P(0xffa4bc, -0.07, -0.21 * legLen, 0.18, 0.024, 0.024, 0.02),
+        P(0xffa4bc, 0.07, -0.21 * legLen, 0.18, 0.024, 0.024, 0.02)];
+      legG.add(mergeParts(padParts,
+        new THREE.MeshBasicMaterial({ vertexColors: true })));
+    }
     bodyG.add(legG);
     legs.push(legG);
   }
@@ -7865,7 +7893,7 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
   // ---- しっぽ: 太くふわふわ、根元から先へなめらかに ----
   const tailSegs = [];
   let parent = bodyG;
-  const tailW = 0.15 * Math.pow(coat.tailW ?? 1.15, 0.7);
+  const tailW = 0.175 * Math.pow(coat.tailW ?? 1.15, 0.7);
   for (let k = 0; k < 3; k++) {
     const seg = new THREE.Group();
     seg.position.set(0, k === 0 ? 0.52 : 0.24 * (coat.tailLen ?? 1),
@@ -7885,52 +7913,13 @@ function makeCatProcedural(i, breedIdx = 0, isLocal = false, detail = isLocal) {
     parent = seg;
   }
 
-  // 首輪と鈴（ぬいぐるみの定番）
-  const collarCols = [0xff7d9c, 0x5aa2f2, 0x6fd3b5, 0xffc93c, 0xa98bf2, 0xff9a6c];
-  const collar = new THREE.Mesh(
-    cachedGeo("collarPlush", () => new THREE.TorusGeometry(0.34, 0.045, 10, 26)),
-    plushMat(isLocal ? 0xff5d8f : collarCols[i % collarCols.length], { rim: 0.25 }));
-  collar.position.set(0, 0.7, 0.12);
-  collar.rotation.x = Math.PI / 2 - 0.3;
-  collar.scale.set(1, 0.9, 1);
-  collar.castShadow = false;
-  bodyG.add(collar);
-  const bell = ball(0.085, 0xffc93c, 0, 0.56, 0.44);
-  bell.material = new THREE.MeshStandardMaterial({
-    color: 0xffc93c, roughness: 0.3, metalness: 0.45, emissive: 0x442a00 });
-  const slit = box(0.07, 0.014, 0.03, 0x7a4d00, 0, -0.03, 0.075);
-  slit.material = new THREE.MeshBasicMaterial({ color: 0x7a4d00 });
-  slit.castShadow = false;
-  bell.add(slit);
-  bodyG.add(bell);
-
-  // 縫い目: 頭頂とお腹の中心線（ぬいぐるみの証）
-  const threadCol = darkCoat ? 0xc4cde6 : 0xfff3e0;
-  const headStitches = [];
-  for (let k = 0; k <= 7; k++) {
-    const a = -0.5 + k / 7 * 2.0;
-    headStitches.push({
-      p: new THREE.Vector3(0, Math.cos(a) * (headH + 0.01),
-        -Math.sin(a) * 0.47 + 0.02),
-      rx: a + Math.PI / 2, len: 1.05 });
-  }
-  headG.add(stitchMesh(headStitches, threadCol));
-  const bellyStitches = [];
-  for (let k = 0; k <= 5; k++) {
-    const y = 0.18 + k * 0.09;
-    const dy = (y - 0.4) / 0.3;
-    const z = 0.2 + 0.24 * Math.sqrt(Math.max(0, 1 - dy * dy)) + 0.01;
-    bellyStitches.push({ p: new THREE.Vector3(0, y, z), rx: dy * 0.6, len: 1.0 });
-  }
-  bodyG.add(stitchMesh(bellyStitches, threadCol));
-
   let marker;
   if (isLocal) {
     marker = makeMarker();
     g.add(marker);
   }
   const crown = makeCrown();
-  crown.position.set(0, 1.46, 0.08);
+  crown.position.set(0, 1.6, 0.08);
   crown.rotation.z = 0.14;
   crown.scale.setScalar(1.1);
   bodyG.add(crown);
@@ -11682,18 +11671,18 @@ function breedFaceSVG(i) {
     stripes = '<path d="M21.5 17.5 L24.5 23.5 L28 18.5 L32 24.5 L36 18.5 L39.5 23.5 L42.5 17.5" stroke="' + sc + '" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>';
     stripes += '<path d="M10.5 38 L15.5 39.3 M11.5 44.5 L16.5 43.8 M53.5 38 L48.5 39.3 M52.5 44.5 L47.5 43.8" stroke="' + sc + '" stroke-width="2.1" stroke-linecap="round" fill="none" opacity="0.6"/>';
   }
-  // 3D版と同じ中間バランス: 小さすぎず、デカすぎない大きさで、
-  // 丸い瞳孔と大きなハイライト、少し寄せて少し低い位置
+  // 参照と同じ大きな丸い目: 白目の中に虹彩と大きな瞳孔、ハイライト複数
   const eyeY = faceCy - 1.0;
-  const eyeDx = f.persian ? 11.5 : 10.8;
-  const eyeR = f.persian ? 4.3 : 4.2;
+  const eyeDx = f.persian ? 11.5 : 11;
   const eye = (cx) =>
-    '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="' + (eyeR + 0.55) + '" ry="' + (eyeR + 0.95) + '" fill="#2b1a12"/>' +
-    '<ellipse cx="' + cx + '" cy="' + (eyeY + 2.6) + '" rx="' + (eyeR - 0.9) + '" ry="2.1" fill="' + f.eye + '"/>' +
-    '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="2.5" ry="3.6" fill="#1a100c"/>' +
-    '<circle cx="' + (cx - 1.6) + '" cy="' + (eyeY - 2.1) + '" r="1.5" fill="#ffffff"/>' +
-    '<circle cx="' + (cx + 1.8) + '" cy="' + (eyeY + 2.4) + '" r="0.85" fill="#ffffff"/>' +
-    '<path d="M' + (cx - eyeR - 0.4) + ' ' + (eyeY - 3) + ' Q' + cx + ' ' + (eyeY - eyeR - 3) + ' ' + (cx + eyeR + 0.4) + ' ' + (eyeY - 3) + '" stroke="' + line + '" stroke-width="1.9" fill="none" stroke-linecap="round"/>';
+    '<ellipse cx="' + cx + '" cy="' + eyeY + '" rx="6.4" ry="7" fill="#ffffff"/>' +
+    '<circle cx="' + cx + '" cy="' + (eyeY + 0.3) + '" r="5.1" fill="#3a2418"/>' +
+    '<circle cx="' + cx + '" cy="' + (eyeY + 0.3) + '" r="4.7" fill="' + f.eye + '"/>' +
+    '<ellipse cx="' + cx + '" cy="' + (eyeY + 2.2) + '" rx="3.4" ry="2.4" fill="#ffffff" opacity="0.28"/>' +
+    '<circle cx="' + cx + '" cy="' + (eyeY + 0.3) + '" r="3.1" fill="#1c110a"/>' +
+    '<circle cx="' + (cx - 1.7) + '" cy="' + (eyeY - 1.9) + '" r="1.65" fill="#ffffff"/>' +
+    '<circle cx="' + (cx + 2) + '" cy="' + (eyeY + 2.6) + '" r="0.9" fill="#ffffff"/>' +
+    '<path d="M' + (cx - 6.2) + ' ' + (eyeY - 3.4) + ' Q' + cx + ' ' + (eyeY - 8.6) + ' ' + (cx + 6.2) + ' ' + (eyeY - 3.4) + '" stroke="' + line + '" stroke-width="2" fill="none" stroke-linecap="round"/>';
   const muzzleCy = faceCy + 9.5;
   const mouthCol = f.siamese ? "#f2d8c8" : line;
   let body = "";
@@ -11716,11 +11705,14 @@ function breedFaceSVG(i) {
     '<ellipse cx="25.5" cy="' + muzzleCy + '" rx="8.6" ry="6.8" fill="' + (f.siamese ? f.dark : f.muzzle) + '"/>' +
     '<ellipse cx="38.5" cy="' + muzzleCy + '" rx="8.6" ry="6.8" fill="' + (f.siamese ? f.dark : f.muzzle) + '"/>' +
     '<ellipse cx="32" cy="' + (muzzleCy + 4.6) + '" rx="7.6" ry="4.6" fill="' + (f.siamese ? f.dark : f.muzzle) + '"/>' +
-    '<ellipse cx="13.5" cy="' + (faceCy + 7) + '" rx="5.4" ry="3.4" fill="#ffa4bc" opacity="0.42"/>' +
-    '<ellipse cx="50.5" cy="' + (faceCy + 7) + '" rx="5.4" ry="3.4" fill="#ffa4bc" opacity="0.42"/>' +
+    '<ellipse cx="13.5" cy="' + (faceCy + 7) + '" rx="5.4" ry="3.4" fill="#ffa4bc" opacity="0.16"/>' +
+    '<ellipse cx="50.5" cy="' + (faceCy + 7) + '" rx="5.4" ry="3.4" fill="#ffa4bc" opacity="0.16"/>' +
     eye(32 - eyeDx) + eye(32 + eyeDx) +
     '<path d="M28.6 ' + (muzzleCy - 3.4) + ' Q32 ' + (muzzleCy - 5.6) + ' 35.4 ' + (muzzleCy - 3.4) + ' Q33.8 ' + (muzzleCy + 0.4) + ' 32 ' + (muzzleCy + 0.6) + ' Q30.2 ' + (muzzleCy + 0.4) + ' 28.6 ' + (muzzleCy - 3.4) + 'Z" fill="' + nose + '"/>' +
-    '<path d="M32 ' + (muzzleCy + 0.8) + ' Q32 ' + (muzzleCy + 3.6) + ' 28.4 ' + (muzzleCy + 3.8) + ' M32 ' + (muzzleCy + 0.8) + ' Q32 ' + (muzzleCy + 3.6) + ' 35.6 ' + (muzzleCy + 3.8) + '" stroke="' + mouthCol + '" stroke-width="1.8" fill="none" stroke-linecap="round"/>' +
+    '<path d="M25.5 ' + (muzzleCy + 2.2) + ' Q32 ' + (muzzleCy + 11.5) + ' 38.5 ' + (muzzleCy + 2.2) + ' Q32 ' + (muzzleCy + 4.6) + ' 25.5 ' + (muzzleCy + 2.2) + 'Z" fill="#6e2f35"/>' +
+    '<ellipse cx="32" cy="' + (muzzleCy + 6.6) + '" rx="4.3" ry="2.9" fill="#ff8fb5"/>' +
+    '<path d="M28.2 ' + (muzzleCy + 3.1) + ' L29.4 ' + (muzzleCy + 5.4) + ' L30.4 ' + (muzzleCy + 3.4) + 'Z" fill="#ffffff"/>' +
+    '<path d="M35.8 ' + (muzzleCy + 3.1) + ' L34.6 ' + (muzzleCy + 5.4) + ' L33.6 ' + (muzzleCy + 3.4) + 'Z" fill="#ffffff"/>' +
     '<path d="M7 ' + (muzzleCy - 2) + ' L19 ' + (muzzleCy - 0.5) + ' M8 ' + (muzzleCy + 3.5) + ' L19 ' + (muzzleCy + 2.6) + ' M57 ' + (muzzleCy - 2) + ' L45 ' + (muzzleCy - 0.5) + ' M56 ' + (muzzleCy + 3.5) + ' L45 ' + (muzzleCy + 2.6) + '" stroke="' + whisker + '" stroke-width="1.35" stroke-linecap="round" fill="none" opacity="0.8"/>' +
     body +
     '</svg>';
