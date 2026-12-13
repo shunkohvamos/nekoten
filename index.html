@@ -53,6 +53,35 @@
       #layer-dots i { width: 9px; height: 9px; border-radius: 3px; background: rgba(255,255,255,0.3); transform: rotate(45deg); }
       #layer-dots i.on { background: var(--gold); box-shadow: 0 0 6px rgba(255,201,60,0.9); }
       #layer-dots i.current { background: #fff; box-shadow: 0 0 0 2px var(--gold); }
+      /* 自分の体力ゲージ: 猫パンチ3発分（目盛り=1発）。2分で全快回復 */
+      #hp-wrap {
+        position: absolute; left: 14px; z-index: 10; display: none;
+        top: calc(env(safe-area-inset-top, 0px) + 96px);
+        width: min(232px, 54vw); pointer-events: none;
+        background: rgba(38,70,140,0.58); border: 3px solid rgba(255,255,255,0.9);
+        border-radius: 16px; padding: 6px 12px 9px;
+        box-shadow: 0 6px 18px rgba(38,70,140,0.3); backdrop-filter: blur(4px);
+      }
+      #hp-head { display: flex; justify-content: space-between; align-items: baseline;
+        font-weight: 800; font-size: 14px; line-height: 1.3; }
+      #hp-pct { font-variant-numeric: tabular-nums; font-size: 15px; }
+      #hp-bar { position: relative; height: 16px; margin-top: 3px; border-radius: 999px;
+        background: rgba(20,34,64,0.72); border: 2px solid rgba(255,255,255,0.85);
+        overflow: hidden; }
+      #hp-fill { height: 100%; width: 100%; border-radius: 999px;
+        background: linear-gradient(180deg, #8ff2b0, #2fd66a);
+        transition: width 0.18s ease-out, background 0.25s; }
+      #hp-bar i { position: absolute; top: 0; bottom: 0; width: 3px;
+        background: rgba(255,255,255,0.9); }
+      #hp-wrap.low #hp-fill { background: linear-gradient(180deg, #ffd94d, #ff9d2e); }
+      #hp-wrap.critical #hp-fill { background: linear-gradient(180deg, #ff8a7a, #f23d3d); }
+      #hp-wrap.critical { animation: danger-pulse 0.32s ease-in-out infinite alternate; }
+      #hp-wrap.stunned { background: rgba(150,30,45,0.72); }
+      #hp-wrap.hit { animation: hp-hit 0.4s ease-out; }
+      @keyframes hp-hit { 0% { transform: translateX(0); }
+        25% { transform: translateX(-5px) rotate(-1.2deg); }
+        60% { transform: translateX(4px) rotate(1deg); } 100% { transform: none; } }
+      #hp-note { font-size: 10.5px; font-weight: 700; opacity: 0.92; margin-top: 3px; white-space: nowrap; }
 
       #restart {
         position: absolute; top: calc(env(safe-area-inset-top, 0px) + 66px); right: 14px; z-index: 10;
@@ -799,6 +828,12 @@
           <span id="layer-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         </div>
         <div class="hud-pill" id="hud-time">0:00.0</div>
+      </div>
+
+      <div id="hp-wrap" aria-hidden="true">
+        <div id="hp-head"><span id="hp-label">体力</span><span id="hp-pct">100%</span></div>
+        <div id="hp-bar"><div id="hp-fill"></div><i style="left:33.3%"></i><i style="left:66.6%"></i></div>
+        <div id="hp-note">猫パンチ3発でスタン・2分で全快</div>
       </div>
 
       <div id="alive-strip" aria-hidden="true"></div>
@@ -5686,6 +5721,13 @@ var PUNCH_VY_AIR = 4.4;
 var PUNCH_STUN = 0.45;
 var PUNCH_COOLDOWN = 0.95;
 var PUNCH_TIME = 0.24; // 肉球を振るアニメーション時間
+// 体力ゲージ: 猫パンチ3発で切れて3秒スタン。回復は0→100%に2分
+// （毎秒100/120）。スタン中も同じ速度で回復し続ける
+var HP_MAX = 100;
+var PUNCH_DAMAGE = 34; // 3発で100→66→32→0
+var HP_REGEN = HP_MAX / 120;
+var HP_STUN_TIME = 3;
+var HIT_FLASH_TIME = 0.45; // 攻撃を受けた猫が赤く光る時間
 var LAYERS = 4;
 // 層間距離は当初の3倍。下の層が上の層の陰に隠れず、落下先まで見渡せる。
 var LAYER_GAP = 17.4;
@@ -5729,7 +5771,7 @@ function fallTargetLayer(cat) {
   const plane = layerY(cat.layer);
   if (cat.y < plane - 0.18)
     return cat.layer + 1;
-  if (cat.stun > 0 && cat.y < plane + 0.35 && cat.vy < 2)
+  if ((cat.stun > 0 || cat.hpStun > 0) && cat.y < plane + 0.35 && cat.vy < 2)
     return cat.layer + 1;
   // 自分の層の縁より外へ跳び出した時点から効かせる（ジャンプ／飛びかかりで
   // 外へ跳んでも、下の層の縁を飛び越える前に横速度が落ちる）
@@ -5865,6 +5907,9 @@ function createGame(seed = 12345, { botOnly = false, humans = null, localIndex =
       bumpCooldown: 0,
       punchCooldown: 0,
       punchT: 0,
+      hp: HP_MAX,
+      hpStun: 0,
+      hitFlash: 0,
       prevPunch: false,
       crouch: 0,
       squash: 0,
@@ -5956,6 +6001,8 @@ function randomFallPose(cat) {
 }
 function pickTarget(game, cat) {
   const p = cat.personality;
+  // 体力が残り1発分を切ったら慎重に安全なタイルを選ぶ
+  const caution = Math.min(1, p.caution + (cat.hp <= PUNCH_DAMAGE ? 0.3 : 0));
   let layer = cat.layer;
   if (!cat.grounded && cat.vy < 0 && cat.y < layerY(cat.layer) - 0.6) {
     layer = Math.min(LAYERS - 1, cat.layer + 1);
@@ -5973,24 +6020,24 @@ function pickTarget(game, cat) {
     if (dist > 6)
       continue;
     let score = 0;
-    score += intactNeighbors(game, tile) * (0.35 + p.caution * 1.15);
-    score -= dist * (0.75 + p.caution * 0.55);
+    score += intactNeighbors(game, tile) * (0.35 + caution * 1.15);
+    score -= dist * (0.75 + caution * 0.55);
     if (hexNorm(tile.q, tile.r) >= LAYER_RADII[tile.layer])
-      score -= 1.4 * p.caution + 0.3;
+      score -= 1.4 * caution + 0.3;
     if (tile.id === cat.groundTile)
       score -= 2.5;
     if (tile.state === "cracking")
       score -= 1.2;
     const mid = tileAt(game, layer, (tile.x + cat.x) / 2, (tile.z + cat.z) / 2);
     if (dist > 2 && (!mid || mid.state === "gone"))
-      score -= 1.6 * p.caution;
+      score -= 1.6 * caution;
     for (const other of game.cats) {
       if (other.id === cat.id || !other.alive)
         continue;
       if (Math.hypot(other.x - tile.x, other.z - tile.z) < 2.1)
         score -= 1.1;
     }
-    score += catRng(cat) * (2.6 - p.caution * 2);
+    score += catRng(cat) * (2.6 - caution * 2);
     if (score > bestScore) {
       bestScore = score;
       best = tile;
@@ -6002,7 +6049,7 @@ function pickTarget(game, cat) {
 function botInput(game, cat) {
   const p = cat.personality;
   const input = { mx: 0, mz: 0, jump: false, punch: false };
-  if (!cat.alive)
+  if (!cat.alive || cat.hpStun > 0)
     return input;
   cat.decideT -= DT;
   const target = cat.targetTile >= 0 ? game.tiles[cat.targetTile] : undefined;
@@ -6054,14 +6101,40 @@ function botInput(game, cat) {
     if (catRng(cat) < 0.006 + (1 - p.caution) * 0.016)
       input.jump = true;
   }
+  // 体力の減った相手が近くにいたら寄って狙う（あと1発の猫は
+  // 慎重な猫でも追う。足元が抜けかけなら逃げる方を優先）
+  if (cat.grounded && cat.hpStun <= 0) {
+    const gt = cat.groundTile >= 0 ? game.tiles[cat.groundTile] : undefined;
+    const urgent = gt?.state === "cracking" && gt.crackT < (gt.crackTotal || 2) * 0.35;
+    if (!urgent) {
+      let prey = null, preyScore = Infinity;
+      for (const other of game.cats) {
+        if (other.id === cat.id || !other.alive || other.hpStun > 0) continue;
+        if (other.hp > 66 || Math.abs(other.y - cat.y) > 1.2) continue;
+        if (p.caution >= 0.85 && other.hp > PUNCH_DAMAGE) continue;
+        const d = Math.hypot(other.x - cat.x, other.z - cat.z);
+        if (d < 1.15 || d > 4.6) continue;
+        const score = d + other.hp / HP_MAX * 2;
+        if (score < preyScore) { preyScore = score; prey = other; }
+      }
+      if (prey) {
+        const d = Math.hypot(prey.x - cat.x, prey.z - cat.z) || 1;
+        input.mx = (prey.x - cat.x) / d;
+        input.mz = (prey.z - cat.z) / d;
+      }
+    }
+  }
   // 猫パンチ: 近くに相手がいたら性格で頻度差（猪突猛進ほどよく振る）
-  if (cat.grounded && cat.punchCooldown <= 0 && cat.stun <= 0 && cat.recovery <= 0) {
-    let nearest = null, nearestDist = PUNCH_RANGE;
+  if (cat.grounded && cat.punchCooldown <= 0 && cat.stun <= 0 && cat.hpStun <= 0 && cat.recovery <= 0) {
+    // 体力の少ない相手を優先して狙う（あと1発でスタンする猫が最優先）
+    let nearest = null, nearestDist = PUNCH_RANGE, bestScore = Infinity;
     for (const other of game.cats) {
-      if (other.id === cat.id || !other.alive) continue;
+      if (other.id === cat.id || !other.alive || other.hpStun > 0) continue;
       if (Math.abs(other.y - cat.y) > 1.2) continue;
       const d = Math.hypot(other.x - cat.x, other.z - cat.z);
-      if (d < nearestDist) { nearestDist = d; nearest = other; }
+      if (d >= PUNCH_RANGE) continue;
+      const score = d - (1 - other.hp / HP_MAX) * 0.6;
+      if (score < bestScore) { bestScore = score; nearestDist = d; nearest = other; }
     }
     if (nearest && catRng(cat) < 0.012 + (1 - p.caution) * 0.045) {
       input.punch = true;
@@ -6118,14 +6191,21 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
     cat.punchT = Math.max(0, cat.punchT - DT);
     cat.bumpCooldown = Math.max(0, cat.bumpCooldown - DT);
     const prevStun = cat.stun, prevRecovery = cat.recovery;
+    const prevHpStun = cat.hpStun;
     cat.stun = Math.max(0, cat.stun - DT);
     cat.recovery = Math.max(0, cat.recovery - DT);
+    cat.hpStun = Math.max(0, cat.hpStun - DT);
+    cat.hitFlash = Math.max(0, cat.hitFlash - DT);
+    // 体力は2分で0→100%のペースで回復（スタン中も止まらない）
+    if (cat.hp < HP_MAX)
+      cat.hp = Math.min(HP_MAX, cat.hp + HP_REGEN * DT);
     // 着地スクワッシュは150msで復帰
     cat.squashT = Math.max(0, cat.squashT - DT);
     cat.squash = cat.squashAmt * Math.min(1, cat.squashT / 0.15);
     // 起き上がり: 転倒・飛びかかり着地の代償が明けたら小ジャンプ＋鳴き声（イベント）
-    if (cat.grounded && cat.alive &&
+    if (cat.grounded && cat.alive && cat.hpStun <= 0 &&
         ((prevStun > 0 && cat.stun <= 0 && cat.knocked) ||
+         (prevHpStun > 0 && cat.hpStun <= 0) ||
          (prevRecovery > 0 && cat.recovery <= 0))) {
       cat.knocked = false;
       cat.vy = 3.4;
@@ -6143,10 +6223,11 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
     // 体を低くする予備動作／起き上がり姿勢（描画用に滑らかに追従）
     const crouchTarget = cat.pounceWindup > 0 ? 1
       : cat.recovery > 0 ? 0.85
+      : (cat.hpStun > 0 && cat.grounded) ? 0.9
       : (cat.stun > 0 && cat.grounded) ? 0.65 : 0;
     cat.crouch += (crouchTarget - cat.crouch) * Math.min(1, DT * 14);
     const speedCap = MAX_SPEED * cat.personality.speed;
-    const canMove = cat.stun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0;
+    const canMove = cat.stun <= 0 && cat.hpStun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0;
     // 層間落下中か（受け止める層がある落下だけ空気抵抗と内向き寄せが効く）
     const fallTarget = fallTargetLayer(cat);
     if (canMove) {
@@ -6200,7 +6281,7 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
         events.push({ type: "pounce", cat: cat.id });
       }
     }
-    if (cat.jumpBuffer > 0 && cat.stun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0) {
+    if (cat.jumpBuffer > 0 && cat.stun <= 0 && cat.hpStun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0) {
       if (cat.grounded || cat.coyote > 0) {
         cat.vy = JUMP_V * (cat.jumpMul || 1);
         cat.vx *= JUMP_AIR_DAMP;
@@ -6222,7 +6303,7 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
     }
     // 猫パンチ: 正面の近い猫を少し吹き飛ばす（判定は見た目より少し大きく）
     if (input.punch && !cat.prevPunch && cat.punchCooldown <= 0 &&
-        cat.stun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0) {
+        cat.stun <= 0 && cat.hpStun <= 0 && cat.recovery <= 0 && cat.pounceWindup <= 0) {
       cat.punchCooldown = PUNCH_COOLDOWN;
       cat.punchT = PUNCH_TIME;
       const fx = Math.sin(cat.facing), fz = Math.cos(cat.facing);
@@ -6230,7 +6311,7 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
       cat.vz += fz * 1.5;
       let victim = null, victimDist = PUNCH_RANGE;
       for (const other of game.cats) {
-        if (other.id === cat.id || !other.alive || other.stun > 0) continue;
+        if (other.id === cat.id || !other.alive || other.stun > 0 || other.hpStun > 0) continue;
         if (Math.abs(other.y - cat.y) > 1.2) continue;
         const dx = other.x - cat.x, dz = other.z - cat.z;
         const d = Math.hypot(dx, dz);
@@ -6252,6 +6333,12 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
         victim.grounded = false;
         victim.groundTile = -1;
         victim.stun = PUNCH_STUN;
+        victim.hitFlash = HIT_FLASH_TIME;
+        victim.hp = Math.max(0, victim.hp - PUNCH_DAMAGE);
+        if (victim.hp <= 0 && victim.hpStun <= 0) {
+          victim.hpStun = HP_STUN_TIME;
+          events.push({ type: "hpStun", cat: victim.id, by: cat.id });
+        }
         victim.knocked = true;
         victim.recovery = 0;
         victim.pounceWindup = 0;
@@ -6385,6 +6472,7 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
         victim.grounded = false;
         victim.groundTile = -1;
         victim.stun = KNOCKDOWN_TIME;
+        victim.hitFlash = HIT_FLASH_TIME;
         victim.knocked = true;
         victim.recovery = 0;
         victim.pounceWindup = 0;
@@ -6400,9 +6488,9 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
         attacker.hitstop = HITSTOP_HIT;
         events.push({ type: "hit", cat: victim.id, by: attacker.id });
       };
-      if (a.pounced && aSpeed > 5.2 && b.stun <= 0) {
+      if (a.pounced && aSpeed > 5.2 && b.stun <= 0 && b.hpStun <= 0) {
         knock(b, a, nx, nz);
-      } else if (b.pounced && bSpeed > 5.2 && a.stun <= 0) {
+      } else if (b.pounced && bSpeed > 5.2 && a.stun <= 0 && a.hpStun <= 0) {
         knock(a, b, -nx, -nz);
       } else {
         const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
@@ -6467,7 +6555,7 @@ var _toonRamp = null;
 function toonRamp() {
   if (_toonRamp) return _toonRamp;
   // 3段階ランプ。影側を持ち上げて、黒猫・白猫でも立体感を残す
-  const data = new Uint8Array([156, 214, 255]);
+  const data = new Uint8Array([136, 206, 255]);
   _toonRamp = new THREE.DataTexture(data, 3, 1, THREE.RedFormat);
   _toonRamp.minFilter = THREE.NearestFilter;
   _toonRamp.magFilter = THREE.NearestFilter;
@@ -6579,7 +6667,7 @@ function addOutline(mesh, scale = 1.05, color = 0x54303e) {
   return o;
 }
 // 小パーツ群を1ドローに統合（頂点カラー）。目・ひげ・縞など細部の描画数を削る
-function mergeProp(o) {
+function mergeProp(o, strata = false) {
   // 背景小物はマテリアル別に分けず、頂点カラーの1メッシュに統合する
   // （浮島9ドロー→1ドロー。描画数をモバイル目安に寄せる）
   o.updateMatrixWorld(true);
@@ -6596,7 +6684,7 @@ function mergeProp(o) {
   o.clear();
   const material = addRim(new THREE.MeshToonMaterial({
     vertexColors: true, gradientMap: toonRamp(), map: fabricTexture() }), 0.24);
-  const merged = mergePartsIndexed(parts, material);
+  const merged = mergePartsIndexed(parts, material, true, strata);
   o.add(merged);
   return o;
 }
@@ -6639,7 +6727,7 @@ function mergeParts(parts, material) {
 }
 // 小パーツ群をインデックス保持で1ドローに統合（背景の雲・浮島の飾り用。
 // 非インデックス化するmergePartsより頂点数が少なく、高セグメントでも軽い）
-function mergePartsIndexed(parts, material) {
+function mergePartsIndexed(parts, material, bakeShade = false, strata = false) {
   let vTotal = 0, iTotal = 0;
   const prepared = parts.map((p) => {
     const idx = p.geo.index;
@@ -6663,7 +6751,19 @@ function mergePartsIndexed(parts, material) {
       pos.set([v.x, v.y, v.z], (off + i) * 3);
       v.fromBufferAttribute(na, i).applyMatrix3(nm).normalize();
       nor.set([v.x, v.y, v.z], (off + i) * 3);
-      col.set([color.r, color.g, color.b], (off + i) * 3);
+      let cr = color.r, cg = color.g, cb = color.b;
+      if (bakeShade) {
+        // 法線方向で陰影を焼き込む: 上面は明るく、下面・側面は
+        // 藤色寄りに沈めて、浮島の岩肌や帆の立体感を出す
+        const ny = nor[(off + i) * 3 + 1];
+        const up = Math.min(1, Math.max(0, ny * 0.5 + 0.5));
+        let f = 0.58 + 0.46 * up * up;
+        if (strata && ny < 0.25)
+          f *= 0.9 + 0.1 * Math.sin(pos[(off + i) * 3 + 1] * 16.0);
+        const sh = 1 - up;
+        cr *= f * (1 - sh * 0.08); cg *= f * (1 - sh * 0.14); cb *= f * (1 + sh * 0.1);
+      }
+      col.set([cr, cg, cb], (off + i) * 3);
       if (ua) uv.set([ua.getX(i), ua.getY(i)], (off + i) * 2);
     }
     if (idx) {
@@ -7745,11 +7845,11 @@ function cloudTextures() {
     // 1) 下面の影（藤〜桃）を少し下げて敷く
     for (const pf of puffs)
       puffFill(pf.x, pf.y + pf.r * 0.34, pf.r * 1.02,
-        "rgba(206,186,238,0.9)", "rgba(226,198,242,0.62)", "rgba(240,214,246,0.22)");
+        "rgba(148,138,222,0.95)", "rgba(176,164,236,0.72)", "rgba(214,196,246,0.3)");
     // 2) 本体（白〜薄青）
     for (const pf of puffs)
       puffFill(pf.x, pf.y, pf.r,
-        "rgba(255,255,255,0.99)", "rgba(246,250,255,0.94)", "rgba(226,238,252,0.5)");
+        "rgba(255,255,255,0.99)", "rgba(238,246,255,0.95)", "rgba(196,218,250,0.55)");
     // 3) 塊ごとの上面ハイライトと右側の暖色リム
     ctx.lineCap = "round";
     for (const pf of puffs) {
@@ -7764,7 +7864,7 @@ function cloudTextures() {
       ctx.arc(pf.x, pf.y, pf.r * 0.84, Math.PI * 1.72, Math.PI * 2.02);
       ctx.stroke();
       // 塊の境目の柔らかい影
-      ctx.strokeStyle = "rgba(168,178,226,0.28)";
+      ctx.strokeStyle = "rgba(120,128,205,0.5)";
       ctx.lineWidth = Math.max(2, pf.r * 0.07);
       ctx.beginPath();
       ctx.arc(pf.x, pf.y + pf.r * 0.1, pf.r * 0.8, Math.PI * 0.18, Math.PI * 0.82);
@@ -7780,7 +7880,7 @@ function cloudTextures() {
     ctx.globalCompositeOperation = "source-atop";
     const warm = ctx.createLinearGradient(0, 300, 0, 440);
     warm.addColorStop(0, "rgba(255,196,222,0)");
-    warm.addColorStop(1, "rgba(255,178,214,0.42)");
+    warm.addColorStop(1, "rgba(255,150,198,0.55)");
     ctx.fillStyle = warm;
     ctx.fillRect(0, 300, 1024, 140);
     const sunSide = ctx.createLinearGradient(560, 0, 1024, 0);
@@ -7943,19 +8043,21 @@ function makeFarIslands() {
   const trunkGeo = cachedGeo("farTrunk", () => new THREE.CylinderGeometry(0.09, 0.13, 0.7, 8));
   const boxGeo = cachedGeo("farBox", () => new THREE.BoxGeometry(1, 1, 1));
   const roofGeo = cachedGeo("farRoof", () => new THREE.ConeGeometry(1, 1, 4));
+  // 試合画角（上部1/3の帯）に入る北側を主役に、残りは
+  // タイトル周回・横画面・下層で見える位置へ散らす
   const spots = [
-    [-118, -16, -128, 13, 0], [96, -26, -142, 15, 1], [-52, 2, -158, 11, 2],
-    [150, -8, -78, 12, 0], [-158, -30, -60, 14, 1], [138, -38, 42, 13, 2],
-    [-142, -12, 74, 11, 0], [58, -46, -150, 16, 1], [-96, -52, -108, 12, 2],
-    [168, -22, -8, 10, 0], [-172, -44, 6, 15, 1], [24, -6, -172, 12, 2]
+    [-40, -38, -134, 13, 1], [38, -42, -146, 15, 0], [-6, -52, -162, 16, 2],
+    [-72, -30, -118, 12, 0], [76, -34, -124, 13, 2], [118, -26, -84, 12, 1],
+    [-122, -36, -70, 14, 2], [52, -58, -150, 14, 1], [-96, -56, -108, 12, 0],
+    [150, -30, 30, 12, 0], [-148, -44, 44, 14, 1], [10, -66, -178, 15, 0]
   ];
-  const leafCols = [0x5dbb72, 0xffa8c8, 0x7ed6a5, 0xffc2d8];
+  const leafCols = [0x2fae57, 0xff7fb0, 0x3ecf8a, 0xff9ec4];
   spots.forEach(([x, y, z, s, kind], i) => {
-    parts.push({ geo: coneGeo, color: i % 2 ? 0xa9836b : 0x9a7a8e,
+    parts.push({ geo: coneGeo, color: i % 2 ? 0x8a5a40 : 0x75587e,
       matrix: partMatrix(x, y - s * 0.72, z, s * 0.92, s * 0.85, s * 0.92, Math.PI, i * 0.7, 0) });
-    parts.push({ geo: discGeo, color: 0x69bd7d,
+    parts.push({ geo: discGeo, color: 0x35a85c,
       matrix: partMatrix(x, y, z, s, s, s) });
-    parts.push({ geo: discGeo, color: 0x8fd694,
+    parts.push({ geo: discGeo, color: 0x63d67c,
       matrix: partMatrix(x, y + s * 0.1, z, s * 0.86, s * 0.5, s * 0.86) });
     // 木
     const tx = x - s * 0.34, tz = z - s * 0.2;
@@ -7969,12 +8071,12 @@ function makeFarIslands() {
       const hx = x + s * 0.36, hz = z + s * 0.24;
       parts.push({ geo: boxGeo, color: 0xfff3e0,
         matrix: partMatrix(hx, y + s * 0.36, hz, s * 0.5, s * 0.42, s * 0.44, 0, i * 0.8, 0) });
-      parts.push({ geo: roofGeo, color: 0xe85d75,
+      parts.push({ geo: roofGeo, color: 0xf23d5e,
         matrix: partMatrix(hx, y + s * 0.74, hz, s * 0.46, s * 0.36, s * 0.46, 0, i * 0.8 + Math.PI / 4, 0) });
     } else if (kind === 1) { // 灯台
       const hx = x + s * 0.3, hz = z + s * 0.18;
       for (let k = 0; k < 4; k++)
-        parts.push({ geo: discGeo, color: k % 2 ? 0xff8fb5 : 0xffffff,
+        parts.push({ geo: discGeo, color: k % 2 ? 0xff5d8f : 0xffffff,
           matrix: partMatrix(hx, y + s * (0.24 + k * 0.2), hz, s * 0.17, s * 0.85, s * 0.17) });
       parts.push({ geo: midSphere(), color: 0xffe9a8,
         matrix: partMatrix(hx, y + s * 1.12, hz, s * 0.13, s * 0.13, s * 0.13) });
@@ -7990,7 +8092,7 @@ function makeFarIslands() {
         matrix: partMatrix(hx, y + s * 1.52, hz, s * 0.09, s * 0.09, s * 0.09) });
     }
   });
-  const mesh = mergePartsIndexed(parts, toonVertexMat());
+  const mesh = mergePartsIndexed(parts, toonVertexMat(), true, true);
   mesh.frustumCulled = false;
   return mesh;
 }
@@ -8064,7 +8166,7 @@ function farRingTexture() {
     }
     ctx.stroke();
   };
-  drawRidge(farRidge, "#a9c6ee", "#c3b2e8");
+  drawRidge(farRidge, "#6f9fe6", "#8a76d4");
   // 遠い山の雪帽子と滝
   for (let i = 0; i < 26; i++) {
     const x = rnd() * W, y = farRidge(x);
@@ -8080,7 +8182,7 @@ function farRingTexture() {
       ctx.quadraticCurveTo(x + 6, y + 70, x - 2, y + 128); ctx.stroke();
     }
   }
-  drawRidge(nearRidge, "#7fa8dd", "#9a86d8");
+  drawRidge(nearRidge, "#3f74c4", "#5f54b4");
   // 近い稜線の木・家・窓明かり（左右に折り返して継ぎ目を消す）
   const wrapDraw = (x, fn) => { fn(x - W); fn(x); fn(x + W); };
   for (let i = 0; i < 130; i++) {
@@ -8088,7 +8190,7 @@ function farRingTexture() {
     const y = nearRidge(x) + 8 + rnd() * 46;
     const h = 13 + rnd() * 17;
     wrapDraw(x, (xx) => {
-      ctx.fillStyle = i % 5 === 0 ? "#e8a8c8" : "#5f96c4";
+      ctx.fillStyle = i % 5 === 0 ? "#e87fb0" : "#2e6aa8";
       ctx.beginPath();
       ctx.moveTo(xx - h * 0.34, y); ctx.lineTo(xx, y - h); ctx.lineTo(xx + h * 0.34, y);
       ctx.closePath(); ctx.fill();
@@ -8100,7 +8202,7 @@ function farRingTexture() {
     wrapDraw(x, (xx) => {
       ctx.fillStyle = "#eef4ff";
       ctx.fillRect(xx - 9, y - 12, 18, 14);
-      ctx.fillStyle = i % 3 ? "#e88bb0" : "#7a9fe8";
+      ctx.fillStyle = i % 3 ? "#e85d8f" : "#4f7fe8";
       ctx.beginPath();
       ctx.moveTo(xx - 12, y - 12); ctx.lineTo(xx, y - 24); ctx.lineTo(xx + 12, y - 12);
       ctx.closePath(); ctx.fill();
@@ -8114,7 +8216,7 @@ function farRingTexture() {
     const y = nearRidge(x);
     wrapDraw(x, (xx) => {
       for (let k = 0; k < 5; k++) {
-        ctx.fillStyle = k % 2 ? "#ff8fb5" : "#ffffff";
+        ctx.fillStyle = k % 2 ? "#ff4f7d" : "#ffffff";
         ctx.fillRect(xx - 11 + k * 0.8, y - 18 - k * 17, 22 - k * 1.6, 17);
       }
       ctx.fillStyle = "#54607e";
@@ -8152,6 +8254,10 @@ function farRingTexture() {
       ctx.fillRect(xx - 4, y - 24, 8, 12);
     });
   };
+  // 北側（試合画角の中央、u≒0.5）に灯台と肉球塔を置き、
+  // 残りはタイトル周回で見える位置に散らす
+  lighthouse(952);
+  pawTower(1096);
   lighthouse(330);
   pawTower(1420);
   lighthouse(1780);
@@ -8181,7 +8287,8 @@ function cloudPlaneMaterial(tex, opacity, shade) {
       uniform vec3 uShade;
       void main() {
         vec4 tex = texture2D(uMap, vUv);
-        vec3 tint = mix(uShade, vec3(1.06), smoothstep(0.12, 0.78, vUv.y));
+        vec3 tint = mix(uShade, vec3(1.1), smoothstep(0.05, 0.82, vUv.y));
+        tint *= 0.82 + 0.18 * smoothstep(0.0, 0.45, vUv.y);
         vec3 col = tex.rgb * tint;
         col += vec3(1.0, 0.82, 0.62) * smoothstep(0.55, 1.0, vUv.x) * tex.a * 0.1;
         gl_FragColor = vec4(col, tex.a * uOpacity);
@@ -8405,7 +8512,7 @@ function islandDressing(variant) {
         bz + Math.sin(a) * 0.42, 0.03, 0.03, 0.03);
     }
   }
-  group.add(mergePartsIndexed(parts, toonVertexMat()));
+  group.add(mergePartsIndexed(parts, toonVertexMat(), true));
   if (glowParts.length)
     group.add(mergePartsIndexed(glowParts,
       new THREE.MeshBasicMaterial({ vertexColors: true })));
@@ -8467,7 +8574,7 @@ function makePawBalloon(color) {
   for (const [sx, rz] of [[-0.3, 0.32], [0, 0], [0.3, -0.32]])
     parts.push({ geo: stringGeo, color: 0xffffff,
       matrix: partMatrix(sx * 0.72, -1.08, 0, 1, 0.95, 1, 0, 0, rz) });
-  group.add(mergePartsIndexed(parts, toonVertexMat()));
+  group.add(mergePartsIndexed(parts, toonVertexMat(), true));
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: glowTexture(), color, transparent: true, opacity: 0.32,
     blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -8557,8 +8664,10 @@ class CatSurvivalGame {
     container.appendChild(this.renderer.domElement);
     // フォグ色＝背景色＝空シェーダーの地平線色を一致させ、遠景の
     // エッジを溶かして奥行きを作る
-    this.scene.background = new THREE.Color(0xbfe9fb);
-    this.scene.fog = new THREE.Fog(0xbfe9fb, 88, 265);
+    this.scene.background = new THREE.Color(0x8fd4f5);
+    // 霧は遠景の縁を溶かす程度に弱める（試合画角の帯で
+    // 山並み・浮島の輪郭が白霞みに消えないように）
+    this.scene.fog = new THREE.Fog(0xa5dcf6, 125, 345);
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
     // 空ドーム: フラグメントシェーダーで描くので解像度に依存せず、
     // グラデーションの段差（バンディング）も出ない。太陽・巻雲・地平の
@@ -8568,12 +8677,12 @@ class CatSurvivalGame {
         side: THREE.BackSide, depthWrite: false, fog: false,
         defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
         uniforms: {
-          uSunDir: { value: new THREE.Vector3(0.52, 0.4, -0.75).normalize() },
-          uTop: { value: new THREE.Color(0x1e6fd2) },
-          uMid: { value: new THREE.Color(0x3ea9ec) },
-          uHorizon: { value: new THREE.Color(0xbfe9fb) },
-          uLow: { value: new THREE.Color(0xffb3d4) },
-          uDeep: { value: new THREE.Color(0x9a86dd) },
+          uSunDir: { value: new THREE.Vector3(0.55, 0.15, -0.82).normalize() },
+          uTop: { value: new THREE.Color(0x1463c4) },
+          uMid: { value: new THREE.Color(0x2b9be8) },
+          uHorizon: { value: new THREE.Color(0x8fd4f5) },
+          uLow: { value: new THREE.Color(0xff8fbe) },
+          uDeep: { value: new THREE.Color(0x7260d4) },
           uSun: { value: new THREE.Color(0xffe9b0) }
         },
         vertexShader: `
@@ -8599,10 +8708,10 @@ class CatSurvivalGame {
             vec3 d = normalize(vDir);
             float t = d.y;
             vec3 col;
-            if (t > 0.1) col = mix(uMid, uTop, smoothstep(0.1, 0.55, t));
-            else if (t > -0.03) col = mix(uHorizon, uMid, smoothstep(-0.03, 0.1, t));
-            else if (t > -0.4) col = mix(uLow, uHorizon, smoothstep(-0.4, -0.03, t));
-            else col = mix(uDeep, uLow, smoothstep(-0.95, -0.4, t));
+            if (t > 0.08) col = mix(uMid, uTop, smoothstep(0.08, 0.55, t));
+            else if (t > -0.06) col = mix(uHorizon, uMid, smoothstep(-0.06, 0.08, t));
+            else if (t > -0.36) col = mix(uLow, uHorizon, smoothstep(-0.36, -0.06, t));
+            else col = mix(uDeep, uLow, smoothstep(-0.95, -0.36, t));
             // 太陽の光芒と円盤
             float sd = max(dot(d, uSunDir), 0.0);
             col += uSun * (pow(sd, 10.0) * 0.34 + pow(sd, 60.0) * 0.55);
@@ -8617,8 +8726,22 @@ class CatSurvivalGame {
             col = mix(col, vec3(1.0, 0.99, 1.0),
                       smoothstep(0.32, 0.62, cirrus) * cirrusMask * 0.34);
             #endif
-            // 地平近くの霞
-            col = mix(col, uHorizon, (1.0 - smoothstep(0.0, 0.13, abs(t + 0.015))) * 0.4);
+            // 遠くの積雲シルエット（試合画角の帯 t≒-0.4〜0 に
+            // 白い頂と藤色の影を置いて、空が白い壁にならないように）
+            {
+              vec2 cp = d.xz / (0.42 + abs(t)) * 2.1;
+              float cn = noise(cp * 1.6 + vec2(0.0, t * 5.0)) * 0.62
+                       + noise(cp * 3.4 - vec2(1.7, t * 9.0)) * 0.38;
+              float band = smoothstep(-0.46, -0.3, t)
+                         * (1.0 - smoothstep(-0.1, 0.03, t));
+              float cmask = smoothstep(0.52, 0.72, cn) * band;
+              vec3 ccol = mix(vec3(0.52, 0.48, 0.86), vec3(1.02, 0.99, 1.0),
+                              smoothstep(-0.34, -0.08, t + (cn - 0.6) * 0.22));
+              ccol += vec3(1.0, 0.72, 0.5) * pow(sd, 3.0) * 0.22;
+              col = mix(col, ccol, cmask * 0.62);
+            }
+            // 地平近くの霞（弱め）
+            col = mix(col, uHorizon, (1.0 - smoothstep(0.0, 0.1, abs(t + 0.015))) * 0.16);
             // ディザで段差を消す
             col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
             gl_FragColor = vec4(col, 1.0);
@@ -8635,7 +8758,7 @@ class CatSurvivalGame {
     // 虹: 帯7色を頂点カラーで1メッシュに統合（副虹も同様）。
     // 端は頂点アルファで溶かして雲に沈むように見せる
     {
-      const rainbowCols = [0xff7d9c, 0xffab5e, 0xffe97a, 0x8fe3a0, 0x6fc7f5, 0x9a8ff0, 0xc99af0];
+      const rainbowCols = [0xff4f7d, 0xff8a2e, 0xffd93d, 0x35cf7a, 0x1fb2f2, 0x6f5ff0, 0xb04fe8];
       const mergedBands = (bands, opacity, additive = false) => {
         let vTotal = 0, iTotal = 0;
         const geos = bands.map(([radius, tube, col]) => {
@@ -8646,7 +8769,14 @@ class CatSurvivalGame {
           for (let i = 0; i < posA.count; i++) {
             const ang = Math.atan2(posA.getY(i), posA.getX(i));
             const fade = Math.pow(Math.max(0, Math.sin(ang)), 0.32);
-            cols.set([c.r, c.g, c.b, fade], i * 4);
+            // 管の丸み（正面明るく縁は沈む）と帯の内側の影で
+            // 単色フラット塗りにならないようにする
+            const nz = geo.attributes.normal.getZ(i);
+            const radial = Math.hypot(posA.getX(i), posA.getY(i));
+            const across = Math.min(1, Math.max(0,
+              (radial - (radius - tube)) / (tube * 2)));
+            const shade = (0.72 + 0.34 * Math.max(0, nz)) * (0.8 + 0.28 * across);
+            cols.set([c.r * shade, c.g * shade, c.b * shade, fade], i * 4);
           }
           geo.setAttribute("color", new THREE.BufferAttribute(cols, 4));
           vTotal += posA.count;
@@ -8676,24 +8806,25 @@ class CatSurvivalGame {
           transparent: true, opacity, vertexColors: true,
           fog: false, depthWrite: false,
           blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }));
-        arc.position.set(-10, -64, -102);
+        // 試合画角の帯に弧全体が入る大きさ・高さに置く
+        arc.position.set(0, -39, -74);
         arc.rotation.z = 0.03;
         arc.renderOrder = -9;
         arc.frustumCulled = false;
         this.scene.add(arc);
         return arc;
       };
-      mergedBands(rainbowCols.map((col, i) => [78 - i * 2.6, 1.35, col]), 0.55);
+      mergedBands(rainbowCols.map((col, i) => [35 - i * 1.55, 0.85, col]), 0.84);
       mergedBands([...rainbowCols].reverse().map((col, i) =>
-        [92 - i * 2.1, 1.0, col]), 0.2);
-      mergedBands([[66, 7, 0xfff2f8]], 0.1, true);
+        [43 - i * 1.2, 0.62, col]), 0.4);
+      mergedBands([[27, 4.2, 0xfff2f8]], 0.12, true);
       // 虹の足元の雲
-      for (const fx of [-54, 34]) {
+      for (const fx of [-33, 33]) {
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({
           map: cloudTexture(), transparent: true, opacity: 0.85,
           depthWrite: false, fog: false }));
-        sp.position.set(fx, -62, -100);
-        sp.scale.set(40, 18.5, 1);
+        sp.position.set(fx, -38, -72);
+        sp.scale.set(25, 11.5, 1);
         sp.renderOrder = -8;
         this.scene.add(sp);
       }
@@ -8709,7 +8840,7 @@ class CatSurvivalGame {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun, this.sun.target);
-    this.scene.add(new THREE.HemisphereLight(0xbfe6ff, 0xffc9b8, 1.08));
+    this.scene.add(new THREE.HemisphereLight(0xbfe6ff, 0xffc9b8, 0.9));
     const rim = new THREE.DirectionalLight(0xffa8cc, 1.15);
     rim.position.set(-20, 14, -24);
     this.scene.add(rim);
@@ -8789,10 +8920,10 @@ class CatSurvivalGame {
         defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
         uniforms: {
           uTime: { value: 0 },
-          uNear: { value: new THREE.Color(0x4fc3e8) },
-          uMid: { value: new THREE.Color(0x3598d4) },
-          uFar: { value: new THREE.Color(0x6f9fe0) },
-          uHorizon: { value: new THREE.Color(0xb9c8f0) },
+          uNear: { value: new THREE.Color(0x14a8dc) },
+          uMid: { value: new THREE.Color(0x0f7fc4) },
+          uFar: { value: new THREE.Color(0x2b74c8) },
+          uHorizon: { value: new THREE.Color(0x6fa8e0) },
           uSun: { value: new THREE.Color(0xffe2a0) }
         },
         vertexShader: `
@@ -8824,7 +8955,10 @@ class CatSurvivalGame {
             col = mix(col, uHorizon, smoothstep(128.0, 196.0, r) * 0.8);
             // うねりの明暗
             float swell = noise(xz * 0.055 + vec2(uTime * 0.03, uTime * 0.017));
-            col *= 0.94 + swell * 0.13;
+            col *= 0.86 + swell * 0.26;
+            // 波の谷を深い青に沈めて海面の起伏を読む
+            col = mix(col * vec3(0.55, 0.72, 1.05), col,
+                      smoothstep(0.25, 0.75, swell));
             #ifndef CHEAP
             float swell2 = noise(xz * 0.16 - vec2(uTime * 0.05, 0.0));
             col *= 0.97 + swell2 * 0.07;
@@ -8835,8 +8969,8 @@ class CatSurvivalGame {
             float foamLine = smoothstep(0.66, 0.8, waveN);
             float ripple = sin(r * 0.9 - uTime * 0.9 + noise(xz * 0.09) * 4.0);
             float foamLine2 = smoothstep(0.94, 1.0, ripple * 0.5 + 0.5);
-            float foamFade = 1.0 - smoothstep(48.0, 140.0, r) * 0.8;
-            col = mix(col, vec3(1.0), (foamLine * 0.17 + foamLine2 * 0.06) * foamFade);
+            float foamFade = 1.0 - smoothstep(48.0, 150.0, r) * 0.45;
+            col = mix(col, vec3(1.0), (foamLine * 0.34 + foamLine2 * 0.12) * foamFade);
             // 細かいきらめき
             vec2 cell = floor(xz * 1.7);
             float h = hash(cell);
@@ -8856,7 +8990,7 @@ class CatSurvivalGame {
             col += uSun * path * (0.16 + smoothstep(0.3, 0.72, glitter) * 0.75);
             // 遠方は霞に溶ける
             float camDist = distance(cameraPosition, vWorld);
-            col = mix(col, uHorizon, smoothstep(95.0, 245.0, camDist) * 0.55);
+            col = mix(col, uHorizon, smoothstep(130.0, 260.0, camDist) * 0.3);
             col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
             gl_FragColor = vec4(col, 1.0);
             #include <tonemapping_fragment>
@@ -8873,29 +9007,43 @@ class CatSurvivalGame {
       const boatParts = [];
       const hullGeo = cachedGeo("boatHull", () => new THREE.CylinderGeometry(0.5, 0.22, 1, 10));
       const mastGeo = cachedGeo("boatMast", () => new THREE.CylinderGeometry(0.045, 0.045, 1, 8));
-      const sailSpots = [[-64, -96, 5.2, 0.6, 0xffffff], [78, -88, 6.4, -0.8, 0xffd6e7],
-        [-112, -38, 7.5, 1.9, 0xfff3d6], [118, -30, 5.8, 2.6, 0xcfeaff],
-        [36, -126, 8.2, 0.2, 0xffffff]];
+      // 試合画角の帯と左右余白に入る位置（北の海面）に寄せる
+      const sailSpots = [[-27, -104, 8.6, 0.6, 0xff5d8f], [29, -112, 9.6, -0.8, 0x1fb2c9],
+        [-6, -132, 11, 0.15, 0xffc93c], [52, -92, 7.6, -1.6, 0xff8a2e],
+        [-54, -88, 7.2, 1.7, 0x6f5ff0], [-104, -40, 8.4, 1.9, 0xff5d8f],
+        [108, -34, 7.8, 2.6, 0x35cf7a]];
       for (const [bx, bz, bs, ry, sailCol] of sailSpots) {
         const fx = Math.sin(ry), fz = Math.cos(ry);
-        boatParts.push({ geo: hullGeo, color: 0xb07a4e,
+        // 航跡の泡（海面に白い楕円を敷いて船を海から浮かせる）
+        boatParts.push({ geo: lowSphere(), color: 0xffffff,
+          matrix: partMatrix(bx - fx * bs * 0.7, -73.75, bz - fz * bs * 0.7,
+            bs * 0.62, bs * 0.05, bs * 1.25, 0, ry, 0) });
+        boatParts.push({ geo: hullGeo, color: 0x7a4a28,
           matrix: partMatrix(bx, -73.4, bz, bs * 0.62, bs * 0.34, bs * 1.5, 0, ry, 0) });
-        boatParts.push({ geo: hullGeo, color: 0xe85d75,
+        boatParts.push({ geo: hullGeo, color: 0xf23d5e,
           matrix: partMatrix(bx, -73.05, bz, bs * 0.66, bs * 0.1, bs * 1.54, 0, ry, 0) });
-        boatParts.push({ geo: mastGeo, color: 0x8a5a3a,
+        boatParts.push({ geo: mastGeo, color: 0x5f3a1e,
           matrix: partMatrix(bx, -73.4 + bs * 0.85, bz, bs, bs * 1.7, bs) });
         // 三角帆（潰した円錐で代用し、両面見えるように厚みを持たせる）
         const sailGeo = cachedGeo("boatSail", () => new THREE.ConeGeometry(1, 1, 12));
         boatParts.push({ geo: sailGeo, color: sailCol,
           matrix: partMatrix(bx - fx * bs * 0.34, -73.4 + bs * 0.92, bz - fz * bs * 0.34,
             bs * 0.52, bs * 1.55, bs * 0.07, 0, ry, 0) });
-        boatParts.push({ geo: sailGeo, color: 0xff8fb5,
+        boatParts.push({ geo: sailGeo, color: 0xffffff,
           matrix: partMatrix(bx + fx * bs * 0.4, -73.4 + bs * 0.68, bz + fz * bs * 0.4,
             bs * 0.34, bs * 1.05, bs * 0.06, 0, ry, 0) });
         boatParts.push({ geo: unitSphere(), color: 0xffc93c,
           matrix: partMatrix(bx, -73.4 + bs * 1.78, bz, bs * 0.09, bs * 0.09, bs * 0.09) });
+        // 帆の縞と三角旗（白地に同化しない識別色）
+        boatParts.push({ geo: sailGeo, color: 0xf23d5e,
+          matrix: partMatrix(bx - fx * bs * 0.34, -73.4 + bs * 0.62, bz - fz * bs * 0.34,
+            bs * 0.54, bs * 0.34, bs * 0.075, 0, ry, 0) });
+        boatParts.push({ geo: cachedGeo("boatFlag", () => new THREE.BoxGeometry(1, 1, 1)),
+          color: 0xffc93c,
+          matrix: partMatrix(bx + bs * 0.16, -73.4 + bs * 1.68, bz,
+            bs * 0.34, bs * 0.13, bs * 0.03, 0, ry, 0) });
       }
-      this.boats = mergePartsIndexed(boatParts, toonVertexMat());
+      this.boats = mergePartsIndexed(boatParts, toonVertexMat(), true);
       this.boats.frustumCulled = false;
       this.scene.add(this.boats);
     }
@@ -9353,10 +9501,10 @@ class CatSurvivalGame {
     // 遠景シルエット円筒（山並み・ランドマーク、フォグで溶ける）
     {
       const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(178, 178, 76, 72, 1, true),
+        new THREE.CylinderGeometry(178, 178, 68, 72, 1, true),
         new THREE.MeshBasicMaterial({ map: farRingTexture(), transparent: true,
           side: THREE.BackSide, depthWrite: false }));
-      ring.position.y = -44;
+      ring.position.y = -36;
       ring.renderOrder = -9.6;
       ring.frustumCulled = false;
       this.farRing = ring;
@@ -9381,15 +9529,17 @@ class CatSurvivalGame {
     };
     // 中景の2.5D雲平面（奥行き違いで10枚、シェーダー陰影＋
     // ドリフト速度の差でパララックス。球集合雲は使わない）
+    // 試合画角の帯（北・左右余白）に主役を置き、残りは下層・
+    // 横画面・タイトル周回用に散らす
     const planeSpots = [
-      [-44, 9, -38, 19], [40, 13, -44, 21], [-54, -6, -26, 17], [52, -14, -34, 20],
-      [-48, -26, 2, 18], [56, -34, -10, 21], [-42, -42, -40, 20], [46, -50, -28, 22],
-      [4, 18, -64, 24], [-62, -20, -48, 22]
+      [-26, 4, -58, 18], [30, 7, -64, 19], [-27, -13, -42, 18], [29, -19, -50, 20],
+      [-48, -26, 2, 18], [56, -34, -10, 21], [-34, -40, -52, 21], [38, -48, -44, 22],
+      [-2, 9, -72, 26], [-58, -18, -44, 22]
     ];
     planeSpots.forEach(([x, y, z, w], i) => {
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.46),
-        cloudPlaneMaterial(cloudTexes[i % 3], 0.94,
-          y < -34 ? 0xe8d4ee : 0xe2dcf5));
+        cloudPlaneMaterial(cloudTexes[i % 3], 0.97,
+          y < -34 ? 0xc9a8e8 : 0xbdb2ee));
       plane.position.set(x, y, z);
       plane.userData.baseX = x;
       plane.userData.baseY = y;
@@ -9401,15 +9551,15 @@ class CatSurvivalGame {
     // 遠景の大きな雲（空の奥行き）
     for (let c = 0; c < 6; c++) {
       const ang = c / 6 * Math.PI * 2 + 0.35 + crnd() * 0.4;
-      addSpriteCloud(Math.cos(ang) * 128, 14 + crnd() * 26, Math.sin(ang) * 128,
-        52 + crnd() * 26, 0.5 + crnd() * 0.22, 0xf4f9ff);
+      addSpriteCloud(Math.cos(ang) * 128, -4 + crnd() * 16, Math.sin(ang) * 128,
+        52 + crnd() * 26, 0.66 + crnd() * 0.2, 0xeaf2ff);
     }
     // 雲海（海の上・最下層のはるか下）
     for (let c = 0; c < 8; c++) {
       const ang = crnd() * Math.PI * 2;
       const rad = 24 + crnd() * 62;
       addSpriteCloud(Math.cos(ang) * rad, -63 - crnd() * 5, Math.sin(ang) * rad,
-        21 + crnd() * 17, 0.52 + crnd() * 0.26, 0xfff0f4);
+        21 + crnd() * 17, 0.68 + crnd() * 0.24, 0xffe4f0);
     }
     this.clouds = cloudGroup;
     this.scene.add(cloudGroup);
@@ -9418,7 +9568,7 @@ class CatSurvivalGame {
       const parts = [];
       const rockGeo = cachedGeo("orbitRock", () => new THREE.IcosahedronGeometry(1, 0));
       const crystalGeo = cachedGeo("orbitCrystal", () => new THREE.OctahedronGeometry(1, 0));
-      const crystalCols = [0xff8fb5, 0x63d6b8, 0xffc93c, 0x9a8ff0, 0x6fc7f5];
+      const crystalCols = [0xff5d8f, 0x1fd6a8, 0xffb81f, 0x7a5ff0, 0x1fb2f2];
       let oseed = 61;
       const ornd = () => (oseed = (oseed * 16807) % 2147483647) / 2147483647;
       for (let i = 0; i < 34; i++) {
@@ -9436,13 +9586,13 @@ class CatSurvivalGame {
               0.4, 0, -0.5) });
         } else {
           const s = 0.3 + ornd() * 0.55;
-          parts.push({ geo: rockGeo, color: i % 2 ? 0xa9836b : 0x9a8aa8,
+          parts.push({ geo: rockGeo, color: i % 2 ? 0x8a5f40 : 0x75587e,
             matrix: partMatrix(x, y, z, s, s * 0.78, s, ornd() * 3, ornd() * 3, 0) });
           parts.push({ geo: lowSphere(), color: 0x7ed6a5,
             matrix: partMatrix(x, y + s * 0.62, z, s * 0.72, s * 0.3, s * 0.72) });
         }
       }
-      this.orbitDecor = mergePartsIndexed(parts, toonVertexMat());
+      this.orbitDecor = mergePartsIndexed(parts, toonVertexMat(), true, true);
       this.orbitDecor.frustumCulled = false;
       this.scene.add(this.orbitDecor);
     }
@@ -9518,24 +9668,25 @@ class CatSurvivalGame {
         geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
         const pts = new THREE.Points(geo, new THREE.PointsMaterial({
           size: 4.4 * scale, map: birdSilhouetteTexture(), transparent: true,
-          opacity: 0.8, depthWrite: false, sizeAttenuation: true }));
+          opacity: 0.92, depthWrite: false, sizeAttenuation: true }));
         pts.position.set(x, y, z);
         pts.frustumCulled = false;
         this.scene.add(pts);
         return pts;
       };
-      this.farFlock = makeFlock(-70, 26, -105, 1);
-      this.farFlock2 = makeFlock(88, 12, -92, 0.72);
+      this.farFlock = makeFlock(-24, 0, -82, 1.15);
+      this.farFlock2 = makeFlock(30, -7, -92, 0.9);
     }
     // 手続き生成の浮島（モデル到着までの仮表示。飾り付けも付ける）
+    const fallbackSpots = [[-17, -13, -50], [18, -16, -56],
+      [-14, -26, -66], [15, -30, -70]];
     for (let i = 0; i < 4; i++) {
-      const ang = i / 4 * Math.PI * 2 + 0.6;
       const island = new THREE.Group;
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.5, 0.7, 36), mat(16774136));
       disc.castShadow = false;
       disc.receiveShadow = false;
       island.add(disc);
-      const rock = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.2, 24), mat(0xa9836b));
+      const rock = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.2, 24), mat(0x8a5f40));
       rock.rotation.x = Math.PI;
       rock.position.y = -1.35;
       rock.castShadow = false;
@@ -9565,7 +9716,8 @@ class CatSurvivalGame {
       dress.rotation.y = i * 1.3;
       island.add(dress);
       if (dress.userData.spinner) this.spinners.push(dress.userData.spinner);
-      island.position.set(Math.cos(ang) * 17.5, -2.9 - i * 8.7, Math.sin(ang) * 17.5);
+      island.position.set(...fallbackSpots[i]);
+      island.scale.setScalar(1.3);
       island.userData.baseY = island.position.y;
       island.userData.phase = i * 1.7;
       this.islands.push(island);
@@ -9674,7 +9826,7 @@ class CatSurvivalGame {
       o.position.set(x, y, z);
       o.scale.setScalar(s);
       o.rotation.y = ry;
-      mergeProp(o);
+      mergeProp(o, tpl === modelTemplates.island);
       o.traverse((m) => {
         if (m.isMesh) { m.castShadow = false; m.receiveShadow = false; }
       });
@@ -9688,11 +9840,14 @@ class CatSurvivalGame {
     };
     // 浮島は層の深さに合わせて階段状に。飾り付けの種類を変えて
     // どこを見ても違う景色になるようにする
+    // 主役4基は試合画角の帯へ: 家+滝（左）・灯台（右）・
+    // 鳥居と招き猫（左奥）・風車+滝（右奥）。建物の正面が
+    // 試合カメラ（南）を向くよう ry = -(variant*0.9+0.5)
     const islandSpots = [
-      [-26, -7, -18, 2.4, 0.6, 0], [27, -16, -14, 2.1, -0.8, 1],
-      [-28, -25, 9, 2.6, 2.2, 2], [25, -34, 16, 2.3, 1.4, 3],
-      [-20, -44, -22, 2.5, 0.2, 4], [36, -6, -30, 2.0, 1.9, 5],
-      [-38, -34, -18, 2.2, -1.2, 1], [14, -52, -34, 2.7, 0.9, 0]
+      [-17, -13, -50, 3.0, -0.5, 0], [18, -16, -56, 2.8, -1.4, 1],
+      [-24, -30, -78, 2.7, -3.2, 3], [25, -34, -82, 2.9, -2.3, 2],
+      [-30, -42, -30, 2.6, -4.1, 4], [36, -10, -34, 2.2, -5.0, 5],
+      [-40, -32, -14, 2.4, -1.4, 1], [22, -52, -44, 2.8, -0.5, 0]
     ];
     for (const [x, y, z, sc, ry, variant] of islandSpots) {
       const o = place(modelTemplates.island, x, y, z, sc, ry);
@@ -9702,7 +9857,7 @@ class CatSurvivalGame {
       if (dress.userData.spinner) this.spinners.push(dress.userData.spinner);
     }
     const towerSpots = [
-      [29, -9, -24, 2.8, -0.5], [-31, -30, -12, 2.5, 0.7],
+      [27, -20, -46, 3.0, -0.5], [-28, -24, -44, 2.8, 0.7],
       [-34, -48, -30, 2.4, 0.3], [38, -40, 4, 2.2, -0.9]
     ];
     for (const [x, y, z, sc, ry] of towerSpots) {
@@ -9716,23 +9871,23 @@ class CatSurvivalGame {
       o.add(lamp);
     }
     // 虹は北側の背景に半透明で大きく1つ（空の虹と重ねて奥行きに）
-    const propRainbow = place(modelTemplates.rainbow, 0, -14, -46, 17, 0, false);
+    const propRainbow = place(modelTemplates.rainbow, 0, -27, -60, 13, 0, false);
     if (propRainbow) {
       propRainbow.traverse((m) => {
         if (m.isMesh) {
           m.material = m.material.clone();
           m.material.transparent = true;
-          m.material.opacity = 0.5;
+          m.material.opacity = 0.78;
           m.material.depthWrite = false;
         }
       });
-      for (const fx of [-16.5, 16.5]) {
+      for (const fx of [-12.5, 12.5]) {
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({
           map: cloudTexture(), transparent: true, opacity: 0.8,
           depthWrite: false }));
-        sp.position.set(fx, -14.5, -45);
-        sp.scale.set(11, 5.1, 1);
-        sp.userData.baseY = -14.5;
+        sp.position.set(fx, -27.5, -59);
+        sp.scale.set(10, 4.6, 1);
+        sp.userData.baseY = -27.5;
         sp.userData.phase = Math.random() * 6;
         this.islands.push(sp);
         this.scene.add(sp);
@@ -9740,8 +9895,8 @@ class CatSurvivalGame {
     }
     // 毛糸玉（編み棒つき）
     const yarnSpots = [
-      [-22, -13, 14, 2.5, 0.4], [27, -23, 7, 2.1, 1.2],
-      [-25, -38, 19, 2.7, 2.0], [-30, -6, -34, 1.9, 2.6]
+      [-24, -8, -40, 2.2, 0.4], [25, -27, -62, 2.4, 1.2],
+      [-25, -38, 19, 2.7, 2.0], [-22, -13, 14, 2.5, 2.6]
     ];
     for (const [x, y, z, sc, ry] of yarnSpots) {
       const o = place(modelTemplates.yarn, x, y, z, sc, ry);
@@ -9762,10 +9917,10 @@ class CatSurvivalGame {
     }
     // 肉球バルーン（浮島の合間に、籠つきで揺れる）
     const balloonSpots = [
-      [-15, 2.5, -20, 0xff8fb5, 1.05], [17, -4, -24, 0x8fd3f9, 0.95],
-      [-24, -18, -4, 0xffc93c, 1.15], [24, -26, -16, 0xb9a8e8, 1.0],
-      [-9, 7, -32, 0x63d6b8, 0.85], [31, -13, -36, 0xff8fb5, 1.2],
-      [-33, -44, -8, 0x8fd3f9, 1.25]
+      [-13, -1, -40, 0xff5d8f, 1.15], [14, -4, -46, 0x1fb2f2, 1.05],
+      [-24, -18, -4, 0xffc93c, 1.15], [24, -26, -16, 0x9a7ff0, 1.0],
+      [-7, 3, -58, 0x1fd6a8, 0.95], [31, -13, -36, 0xff5d8f, 1.2],
+      [-33, -44, -8, 0x1fb2f2, 1.25]
     ];
     for (const [bx, by, bz, bcol, bs] of balloonSpots) {
       const balloon = makePawBalloon(bcol);
@@ -9780,9 +9935,9 @@ class CatSurvivalGame {
     }
     // ガーランド（島と塔・毛糸玉の間に三角旗を張る）
     const garlands = [
-      [new THREE.Vector3(34.5, -3.4, -28.5), new THREE.Vector3(29, -3.2, -24), 1.6],
-      [new THREE.Vector3(-25, -4.2, -17), new THREE.Vector3(-29.5, -4.6, -32.5), 2.6],
-      [new THREE.Vector3(26.5, -12.8, -13), new THREE.Vector3(17, -2.2, -24), 2.2]
+      [new THREE.Vector3(-16, -8.6, -49), new THREE.Vector3(-13, -2.4, -40), 1.4],
+      [new THREE.Vector3(17, -11.4, -55), new THREE.Vector3(14, -5.4, -46), 1.4],
+      [new THREE.Vector3(26, -15.4, -45), new THREE.Vector3(18.6, -11.8, -54), 1.6]
     ];
     for (const [a, b, sag] of garlands) this.scene.add(makeBunting(a, b, sag));
   }
@@ -9797,6 +9952,51 @@ class CatSurvivalGame {
       this.scene.remove(m);
     this.catMeshes = this.game.cats.map((cat, i) => {
       const m = makeCat(i, cat.breed, cat.isLocal, detailAll || cat.isLocal);
+      // 頭上体力バー（他猫用）と被弾の赤発光シェル
+      const bar = new THREE.Group();
+      const barBg = new THREE.Sprite(new THREE.SpriteMaterial({
+        color: 0x1c2c4c, transparent: true, opacity: 0.72, depthWrite: false }));
+      barBg.scale.set(1.14, 0.2, 1);
+      const barFg = new THREE.Sprite(new THREE.SpriteMaterial({
+        color: 0x2fd66a, transparent: true, opacity: 0.95, depthWrite: false }));
+      barFg.center.set(0, 0.5);
+      barFg.position.x = -0.53;
+      barFg.scale.set(1.06, 0.13, 1);
+      const stunStar = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: starTexture(), color: 0xffc93c, transparent: true, opacity: 0.95,
+        depthWrite: false }));
+      stunStar.position.set(0, 0.34, 0);
+      stunStar.scale.setScalar(0.42);
+      stunStar.visible = false;
+      barBg.renderOrder = 8;
+      barFg.renderOrder = 9;
+      stunStar.renderOrder = 10;
+      bar.add(barBg, barFg, stunStar);
+      bar.position.y = 2.28;
+      bar.renderOrder = 8;
+      bar.visible = false;
+      m.add(bar);
+      const flashShell = new THREE.Mesh(unitSphere(),
+        new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true,
+          opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+      flashShell.scale.set(0.68, 0.92, 0.68);
+      flashShell.position.y = 0.88;
+      flashShell.renderOrder = 7;
+      flashShell.visible = false;
+      m.add(flashShell);
+      const flashGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: 0xff3b30, transparent: true, opacity: 0,
+        depthWrite: false, blending: THREE.AdditiveBlending }));
+      flashGlow.scale.setScalar(2.6);
+      flashGlow.position.y = 0.95;
+      flashGlow.renderOrder = 7;
+      flashGlow.visible = false;
+      m.add(flashGlow);
+      m.userData.hpBar = bar;
+      m.userData.hpBarFg = barFg;
+      m.userData.stunStar = stunStar;
+      m.userData.flashShell = flashShell;
+      m.userData.flashGlow = flashGlow;
       this.scene.add(m);
       return m;
     });
@@ -10116,6 +10316,18 @@ class CatSurvivalGame {
         if (e.cat === this.localIndex)
           this.cb.onMessage("猫パンチで吹き飛ばされた！", 0.9);
       }
+      if (ec && e.type === "hpStun") {
+        this.burstStars(ec.x, ec.y + 1.3, ec.z, 18,
+          [0xffc93c, 0xffffff, 0xff5d8f], 3.4);
+        this.ringFx(ec.x, ec.y + 0.4, ec.z, 0xff3b30, 2.2, 0.45, 0.7);
+        if (e.cat === this.localIndex) {
+          this.addTrauma(0.3);
+          this.flash("rgba(255,59,48,0.55)", 0.4);
+          this.cb.onMessage("体力が切れた！3秒スタン！", 1.6);
+        } else if (e.by === this.localIndex) {
+          this.cb.onMessage("体力を削り切った！相手が3秒スタン！", 1.4);
+        }
+      }
       if (ec && e.type === "bump") {
         this.burst(ec.x, ec.y + 0.7, ec.z, 10, [0xffffff, 0xffc93c], 2.2, 1.6, 0.45, -4);
         if (involvesMe) {
@@ -10392,7 +10604,7 @@ class CatSurvivalGame {
       plane.position.y = plane.userData.baseY +
         Math.sin(now * 0.00038 + plane.userData.phase * 1.7) * 0.6;
     }
-    if (this.farRing) this.farRing.rotation.y = now * 0.0000045;
+    if (this.farRing) this.farRing.rotation.y = now * 0.0000008;
     if (this.sparkles) {
       this.sparkles.rotation.y = now * 0.00002;
       this.sparkles.material.opacity = 0.55 + Math.sin(now * 0.0016) * 0.25;
@@ -10418,12 +10630,12 @@ class CatSurvivalGame {
       this.boats.rotation.z = Math.sin(now * 0.00055) * 0.004;
     }
     if (this.farFlock) {
-      this.farFlock.position.x = -70 + Math.sin(now * 0.00005) * 16;
-      this.farFlock.position.y = 26 + Math.sin(now * 0.0007) * 1.6;
+      this.farFlock.position.x = -24 + Math.sin(now * 0.00005) * 9;
+      this.farFlock.position.y = 0 + Math.sin(now * 0.0007) * 1.6;
     }
     if (this.farFlock2) {
-      this.farFlock2.position.x = 88 - Math.sin(now * 0.00004 + 2) * 14;
-      this.farFlock2.position.y = 12 + Math.cos(now * 0.0006) * 1.4;
+      this.farFlock2.position.x = 30 - Math.sin(now * 0.00004 + 2) * 8;
+      this.farFlock2.position.y = -7 + Math.cos(now * 0.0006) * 1.4;
     }
     for (const b of this.fishBubbles) {
       const t = (now * 0.00022 + b.phase) % 1;
@@ -10597,6 +10809,36 @@ class CatSurvivalGame {
         if (marker.userData.glow)
           marker.userData.glow.material.opacity = 0.6 + Math.sin(now * 0.008) * 0.2;
       }
+      // 頭上体力バーと被弾の赤発光
+      const hpBar = mesh.userData.hpBar;
+      if (hpBar) {
+        const showBar = cat.alive && i !== this.localIndex &&
+          game.phase !== "title";
+        hpBar.visible = showBar;
+        if (showBar) {
+          // 親（猫の向き）の回転を打ち消してカメラ正対にする
+          const pq = this._tmpQuat ??= new THREE.Quaternion();
+          mesh.getWorldQuaternion(pq);
+          hpBar.quaternion.copy(pq.invert().multiply(this.camera.quaternion));
+          const ratio = Math.max(0, Math.min(1, (cat.hp ?? HP_MAX) / HP_MAX));
+          mesh.userData.hpBarFg.scale.x = Math.max(0.001, 1.06 * ratio);
+          mesh.userData.hpBarFg.material.color.setHSL(ratio * 0.36, 0.85, 0.52);
+          const stunned = (cat.hpStun ?? 0) > 0;
+          mesh.userData.stunStar.visible = stunned;
+          if (stunned)
+            mesh.userData.stunStar.material.rotation = now * 0.012;
+        }
+        const flash = Math.max(0, Math.min(1, (cat.hitFlash ?? 0) / HIT_FLASH_TIME));
+        const shell = mesh.userData.flashShell;
+        const glow = mesh.userData.flashGlow;
+        shell.visible = glow.visible = flash > 0.01 && cat.alive;
+        if (shell.visible) {
+          shell.material.opacity = flash * 0.5;
+          const pulse = 1 + (1 - flash) * 0.22;
+          shell.scale.set(0.68 * pulse, 0.92 * pulse, 0.68 * pulse);
+          glow.material.opacity = flash * 0.75;
+        }
+      }
       // ブロブ影（着地先の投影）
       const blob = this.blobShadows?.[i];
       if (blob) {
@@ -10719,6 +10961,8 @@ class CatSurvivalGame {
       myIndex: this.localIndex,
       danger: !!(dangerTile?.state === "cracking" && dangerTile.crackT < (dangerTile.crackTotal || 2) * 0.52),
       punchReady: player.alive && (player.punchCooldown || 0) <= 0,
+      hp: player.hp ?? HP_MAX,
+      hpStun: player.hpStun ?? 0,
       layersLeft: player.alive ? LAYERS - player.layer : 0,
       layer: player.alive ? player.layer : -1,
       time: game.t,
@@ -10770,6 +11014,12 @@ const lobbyCode = $("lobby-code");
 const lobbyStatus = $("lobby-status");
 const lobbyPlayers = $("lobby-players");
 const lobbyStartBtn = $("lobby-start");
+const hpWrap = $("hp-wrap");
+const hpFill = $("hp-fill");
+const hpPct = $("hp-pct");
+const hpLabel = $("hp-label");
+const hpNote = $("hp-note");
+let prevHpShown = HP_MAX;
 const aliveStrip = $("alive-strip");
 const aliveDots = [];
 for (let i = 0; i < CAT_COUNT; i++) {
@@ -10890,6 +11140,7 @@ function setScreen(next) {
   if (next !== "racing") stickEl.style.display = "none"; // スティックは対戦中・タップ中だけ
   updateAgainButton();
   aliveStrip.style.display = inGame ? "flex" : "none";
+  hpWrap.style.display = inGame ? "block" : "none";
   if (next !== "racing") spectateBar.style.display = "none";
   const slot = next === "lobby" ? $("preview-slot-lobby")
     : next === "title" ? $("preview-slot-title") : null;
@@ -10901,7 +11152,8 @@ function setScreen(next) {
 const game = new CatSurvivalGame(stage, {
   onHud: (h) => {
     const key = h.alive + "|" + h.layersLeft + "|" + h.layer + "|" + h.countdown + "|" + h.phase +
-      "|" + (h.danger ? 1 : 0) + "|" + (h.punchReady ? 1 : 0) + "|" + Math.floor(h.time * 10);
+      "|" + (h.danger ? 1 : 0) + "|" + (h.punchReady ? 1 : 0) + "|" + Math.floor(h.time * 10) +
+      "|" + Math.round((h.hp ?? HP_MAX) * 2) + "|" + Math.ceil((h.hpStun ?? 0) * 10);
     if (key === hudKey) return;
     const prevAlive = hudKey ? Number(hudKey.split("|")[0]) : h.alive;
     hudKey = key;
@@ -10921,6 +11173,24 @@ const game = new CatSurvivalGame(stage, {
     });
     hudLayers.parentElement.classList.toggle("danger", !!h.danger);
     punchBtn.classList.toggle("cooling", !h.punchReady);
+    // 自分の体力ゲージ
+    const hp = Math.max(0, Math.min(HP_MAX, h.hp ?? HP_MAX));
+    hpFill.style.width = hp + "%";
+    hpPct.textContent = Math.round(hp) + "%";
+    hpWrap.classList.toggle("low", hp <= 66 && hp > PUNCH_DAMAGE);
+    hpWrap.classList.toggle("critical", hp <= PUNCH_DAMAGE && !(h.hpStun > 0));
+    hpWrap.classList.toggle("stunned", h.hpStun > 0);
+    hpLabel.textContent = h.hpStun > 0 ? "スタン中！" : "体力";
+    hpNote.textContent = h.hpStun > 0
+      ? "あと" + h.hpStun.toFixed(1) + "秒動けない（回復中）"
+      : hp <= PUNCH_DAMAGE ? "あと猫パンチ1発でスタン！"
+      : "猫パンチ3発でスタン・2分で全快";
+    if (hp < prevHpShown - 1 && screen === "racing") {
+      hpWrap.classList.remove("hit");
+      void hpWrap.offsetWidth;
+      hpWrap.classList.add("hit");
+    }
+    prevHpShown = hp;
     if (h.countdown > 0 && screen === "racing") {
       if (countdownEl.textContent !== String(h.countdown)) {
         countdownEl.textContent = String(h.countdown);
