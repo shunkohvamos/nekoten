@@ -1,9 +1,5 @@
 # ねこてん！
 
-猫12匹・4層の六角タイルサバイバル。踏んだ床が抜け落ちるアリーナで最後まで生き残ったら勝ち。
+踏むと抜ける六角タイルの上で12匹の猫が最後の1匹を競うブラウザゲーム。
 
-- ひとりプレイ（CPU猫11匹）
-- 4桁の部屋番号で対戦（最大12人、足りない分はCPU猫）
-- 猫種10種から選択
-
-GitHub Pages: https://shunkohvamos.github.io/nekoten/
+3D猫モデル: Vuena Free Rigged Low Poly Pets (CC0 1.0)
