@@ -1489,7 +1489,8 @@
       .breed-face { border-radius: 50%; overflow: hidden;
         background: radial-gradient(circle at 50% 38%, #ffffff 0%,
           var(--chip-tint, #fff6ec) 72%); }
-      .breed-face img { transform: scale(1.02); }
+      /* 拡大すると丸枠の縁で顔・飾りが切れるので等倍のまま */
+      .breed-face img { transform: none; }
       .breed-preview-canvas { background: radial-gradient(ellipse 72% 62%
         at 50% 46%, rgba(255,255,255,0.85), rgba(255,255,255,0) 70%);
         border-radius: 24px; }
@@ -13935,8 +13936,25 @@ function renderBreedIcons() {
   rim.position.set(-3, 2.5, -3);
   iconScene.add(rim);
   const iconCam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-  iconCam.position.set(0.18, 1.18, 2.5);
-  iconCam.lookAt(0, 1.1, 0);
+  // 種ごとの顔アップ構図 [中心の高さ, 見える範囲の一辺]（どちらも
+  // 体の基準スケール=1での値。実際のカメラは品種スケールを掛ける）。
+  // アイコンは丸枠（border-radius:50%）で四隅が切れるので、目・
+  // くちばし・頬の模様・飾りが丸の中に収まるよう、頭頂や帽子の
+  // 高さ・冠羽の広がり・マフラーや胸帯の位置に合わせて種ごとに
+  // 中心と距離を変える。顔が上端に張り付いて切れないことが要点。
+  const ICON_FRAME = [
+    [1.48, 1.26], // コウテイ: オレンジ頬（横に広い）まで
+    [1.46, 1.30], // アデリー: 赤マフラーの輪まで
+    [1.50, 1.30], // ジェンツー: 青キャップの天辺まで
+    [1.45, 1.28], // ヒゲ: 白い顔と顎ひも
+    [1.47, 1.42], // イワトビ: 黄色い冠羽の先まで（広がるぶん少し引く）
+    [1.39, 1.42], // マゼラン: 胸の帯二本まで入れる
+    [1.43, 1.34], // フンボルト: ピンクの目元と胸帯
+    [1.40, 1.38], // ケープ: 胸帯と腹の斑点の上部
+    [1.50, 1.26], // コガタ: 頭横のリボンまで
+    [1.48, 1.24], // キガシラ: 黄色い顔全体
+    [1.54, 1.36], // ヒナ: ニット帽のポンポンまで中心を上げる
+  ];
   let next = 0;
   const idle = (fn) => SOFTWARE_GL
     ? window.setTimeout(fn, 220)
@@ -13949,10 +13967,16 @@ function renderBreedIcons() {
     try {
       const cat = makeCat(0, i, false, false);
       const u = cat.userData;
-      cat.rotation.y = 0.30;
-      const ih = u.spriteH || 1.86;
-      iconCam.position.set(0.10, ih * 0.56, 2.75);
-      iconCam.lookAt(0, ih * 0.52, 0);
+      // 顔が正面寄りに読める浅い角度（横を向きすぎると片目・片頬が
+      // 丸枠の縁に寄って切れる）
+      cat.rotation.y = 0.18;
+      const s = u.baseScale || 1;
+      const [cy, view] = ICON_FRAME[i] ?? [1.47, 1.30];
+      // fov30°で一辺 view*s が見える距離。中心は顔の高さに置き、
+      // カメラは少しだけ上から（目に瞼が被らない程度）
+      const dist = view * s / (2 * Math.tan(THREE.MathUtils.degToRad(15)));
+      iconCam.position.set(0, (cy + 0.10) * s, dist);
+      iconCam.lookAt(0, cy * s, 0);
       iconScene.add(cat);
       iconRendering = true;
       const pr = previewRenderer.getPixelRatio();
