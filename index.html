@@ -1476,6 +1476,14 @@
       }
       /* 結果カードは下端の再戦ボタンが端末バーに隠れない余白を確保 */
       #result-screen .overlay-inner { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+      /* 3D猫の顔写真アイコン: 丸い台座の上に大きく */
+      .breed-face { border-radius: 50%; overflow: hidden;
+        background: radial-gradient(circle at 50% 38%, #ffffff 0%,
+          var(--chip-tint, #fff6ec) 72%); }
+      .breed-face img { transform: scale(1.02); }
+      .breed-preview-canvas { background: radial-gradient(ellipse 72% 62%
+        at 50% 46%, rgba(255,255,255,0.85), rgba(255,255,255,0) 70%);
+        border-radius: 24px; }
     </style>
   </head>
   <body>
@@ -6542,7 +6550,7 @@ var BREEDS = [
   // サイベリアン: モデル写真の子の面影だけ残したデフォルメ。
   // 濃いジンジャーの長毛、額のM字、琥珀の目、クリームの胸ラフと口元、太い尻尾。
   // 横幅・ひげ・毛束は他猫種と同じドールルックに揃える。
-  { name: "サイベリアン", body: 0xc96a28, belly: 0xf9ecd8, stripe: 0x8a4515, pattern: "tabby", eye: 0xb87414, scale: 1.08, headR: 1.04, bodyLen: 1.05, roundFace: true, earSize: 0.9, mane: true, ruff: true, fluffy: true, legW: 1.1, pawW: 1.15, pawColor: 0xcf7f36, tailW: 2.0, tailLen: 1.25, muzzle: 0xf9ecd8, noseColor: 0xd9777a, cheekLight: 0xdd9a52, ruffColor: 0xf7e3c0, furPale: 0xe8b57e, chestRuff: true, innerEar: 0xf3d9bd, earTuftColor: 0xf7e3c0, foreheadM: true, desc: "ジンジャーの毛とクリームの胸元。額のM字と琥珀の目", dot: "repeating-linear-gradient(115deg,#d1792e 0 5px,#7e340d 5px 7px,#f3d9ae 7px 10px,#c2631f 10px 14px)" }
+  { name: "サイベリアン", body: 0xd9823f, belly: 0xf9ecd8, stripe: 0x8a4515, pattern: "tabby", eye: 0xb87414, scale: 1.08, headR: 1.04, bodyLen: 1.05, roundFace: true, earSize: 0.9, mane: true, ruff: true, fluffy: true, legW: 1.1, pawW: 1.15, pawColor: 0xcf7f36, tailW: 2.0, tailLen: 1.25, muzzle: 0xf9ecd8, noseColor: 0xd9777a, cheekLight: 0xdd9a52, ruffColor: 0xf7e3c0, furPale: 0xe8b57e, chestRuff: true, innerEar: 0xf3d9bd, earTuftColor: 0xf7e3c0, foreheadM: true, desc: "ジンジャーの毛とクリームの胸元。額のM字と琥珀の目", dot: "repeating-linear-gradient(115deg,#d1792e 0 5px,#7e340d 5px 7px,#f3d9ae 7px 10px,#c2631f 10px 14px)" }
 ];
 var BOT_BREEDS = [5, 10, 8, 1, 4, 9, 6, 7, 2, 0, 3, 5];
 // CPU猫の名前プール。試合ごとにseedでシャッフルして割り当てるので、
@@ -7436,9 +7444,9 @@ function stepGame(game, playerInput = { mx: 0, mz: 0, jump: false }, remoteInput
 }
 
 // ../../home/hatch/workspace/ts-spaces/mao-huorugaizu/client/src/game.ts
-var LAYER_COLORS = [0xf78fb8, 0x4fd0ae, 0x8498f2, 0xffa63d];
-var LAYER_TOP_COLORS = [0xffb6d2, 0x94f0d6, 0xbfcbfb, 0xffd48c];
-var LAYER_SIDE_COLORS = [0xd94f8c, 0x27a884, 0x5a70d8, 0xd97a1f];
+var LAYER_COLORS = [0xf49ac0, 0x63d8ba, 0x93a5f4, 0xffb154];
+var LAYER_TOP_COLORS = [0xffd2e2, 0xb5f4e2, 0xd6defd, 0xffe6b0];
+var LAYER_SIDE_COLORS = [0xe0689c, 0x35b795, 0x6d82e2, 0xe38c33];
 var _matCache = new Map();
 var _toonRamp = null;
 function toonRamp() {
@@ -8087,6 +8095,7 @@ function makeCatSprite(i, breedIdx = 0, isLocal = false) {
 // 元テクスチャはオレンジ毛＋濃い縞＋クリームの口元/腹＋緑の目。
 // 毛・縞・腹・目だけを品種色へ写し、ピンクの内耳/頬と白いハイライトは残す。
 var _breedTexCache = new Map();
+var _furStreakMap = null;
 var _catTexClass = null; // 原画ピクセルの分類（品種によらないので1回だけ）
 function catTexClass(srcImg) {
   if (_catTexClass) return _catTexClass;
@@ -8136,73 +8145,146 @@ function paintDollFace(ctx, coat, cream, eye) {
   const ell = (x, y, rx, ry) => {
     ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
   };
-  // マズル: クリーム色を広く柔らかく抜いて顔の中心を明るくする
-  const muzzleCol = mix(cream, [255, 243, 228], 0.72);
+  // 胸のクリームラフ: 顔中心の真下（テクスチャ下端側）へ柔らかく抜く。
+  // 長毛種ほど広く濃く、短毛種は薄い胸元だけ
+  const ruffAmt = coat.mane ? 1 : 0.55;
   ctx.save();
-  ctx.translate(256, 90);
-  ctx.scale(1, 0.64);
-  const mg = ctx.createRadialGradient(0, 0, 8, 0, 0, 47);
-  mg.addColorStop(0, css(muzzleCol, 0.96));
-  mg.addColorStop(0.72, css(muzzleCol, 0.88));
+  ctx.translate(256, 16);
+  ctx.scale(1, 0.72);
+  const rg = ctx.createRadialGradient(0, 0, 6, 0, 0, 108);
+  const ruffCol = mix(cream, [255, 246, 232], 0.6);
+  rg.addColorStop(0, css(ruffCol, 0.92 * ruffAmt));
+  rg.addColorStop(0.62, css(ruffCol, 0.62 * ruffAmt));
+  rg.addColorStop(1, css(ruffCol, 0));
+  ctx.beginPath(); ctx.arc(0, 0, 108, 0, Math.PI * 2);
+  ctx.fillStyle = rg; ctx.fill();
+  ctx.restore();
+  // マズル: クリーム色を広く柔らかく抜いて顔の中心を明るくする
+  const muzzleCol = mix(cream, [255, 244, 230], 0.78);
+  ctx.save();
+  ctx.translate(256, 88);
+  ctx.scale(1, 0.66);
+  const mg = ctx.createRadialGradient(0, 0, 8, 0, 0, 56);
+  mg.addColorStop(0, css(muzzleCol, 0.98));
+  mg.addColorStop(0.7, css(muzzleCol, 0.92));
   mg.addColorStop(1, css(muzzleCol, 0));
   ctx.beginPath();
-  ctx.arc(0, 0, 47, 0, Math.PI * 2);
+  ctx.arc(0, 0, 56, 0, Math.PI * 2);
   ctx.fillStyle = mg;
   ctx.fill();
   ctx.restore();
-  // 頬のチーク（モデルでは目の下外側）
-  for (const bx of [181, 331]) {
-    ell(bx, 99, 12.5, 6.5);
-    ctx.fillStyle = "rgba(244,140,160,0.22)";
+  // 頬のチーク（モデルでは目の下外側）: 濃く大きく、ぬいぐるみの頬
+  for (const bx of [176, 336]) {
+    const bg = ctx.createRadialGradient(bx, 96, 2, bx, 96, 17);
+    bg.addColorStop(0, "rgba(246,130,158,0.5)");
+    bg.addColorStop(1, "rgba(246,130,158,0)");
+    ell(bx, 96, 17, 10);
+    ctx.fillStyle = bg;
     ctx.fill();
   }
+  // 額のM字（タビー系）: 毛束の筆致で3本、点々にしない
+  if (coat.pattern === "tabby") {
+    ctx.strokeStyle = css(mix([coat.stripe >> 16 & 255, coat.stripe >> 8 & 255,
+      coat.stripe & 255], [40, 24, 14], 0.25), 0.55);
+    ctx.lineCap = "round";
+    for (const [mx, len, tilt] of [[228, 26, -0.34], [256, 30, 0], [284, 26, 0.34]]) {
+      ctx.lineWidth = 7.5;
+      ctx.beginPath();
+      ctx.moveTo(mx - tilt * len * 0.4, 176);
+      ctx.quadraticCurveTo(mx, 176 + len * 0.55, mx + tilt * len * 0.4, 176 + len);
+      ctx.stroke();
+    }
+  }
+  // 鼻: 小さなピンクの丸三角＋ハイライト（テクスチャでは口より上=目側）
+  ell(256, 101, 8.6, 5.6);
+  ctx.fillStyle = "#f78fab";
+  ctx.fill();
+  ell(253.4, 102.6, 3.2, 1.9);
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.fill();
   // 口: 小さなω（テクスチャでは上下反転した∩∩＋茎）
   ctx.strokeStyle = "#5a3428";
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 3.1;
   ctx.lineCap = "round";
-  for (const mx of [247.5, 264.5]) {
+  for (const mx of [246.5, 265.5]) {
     ctx.beginPath();
-    ctx.arc(mx, 98, 8, Math.PI * 1.06, Math.PI * 1.94);
+    ctx.arc(mx, 95, 9.5, Math.PI * 1.04, Math.PI * 1.96);
     ctx.stroke();
   }
   ctx.beginPath();
-  ctx.moveTo(256, 98);
-  ctx.lineTo(256, 105);
+  ctx.moveTo(256, 95);
+  ctx.lineTo(256, 101);
   ctx.stroke();
-  // 目: 丸く、白い強膜リング＋虹彩＋丸い瞳孔＋ハイライト
-  const irisCol = mix(eye, [122, 108, 96], 0.32);
-  for (const cx of [221, 291]) {
-    const cy = 117;
-    const inward = cx < 256 ? 0.7 : -0.7;
-    ell(cx, cy, 20.2, 21.8);
-    ctx.fillStyle = "#3a241c";
+  // ひげの付け根の点々
+  ctx.fillStyle = "rgba(90,52,40,0.55)";
+  for (const [dx, dy] of [[-17, 97], [-14, 91], [17, 97], [14, 91]]) {
+    ell(256 + dx, dy, 1.15, 1.15);
     ctx.fill();
-    ell(cx, cy, 18.9, 20.5);
-    ctx.fillStyle = "#fffdf6";
+  }
+  // 目: 大きく丸く、白い強膜リングがはっきり見える比率にする。
+  // 参照絵の目（白目リング＋茶色い虹彩＋大きな黒瞳孔＋大きなハイライト）
+  const irisCol = mix(eye, [150, 104, 52], 0.22);
+  for (const cx of [218, 294]) {
+    const cy = 119;
+    const inward = cx < 256 ? 0.8 : -0.8;
+    // 濃い縁取り（目の輪郭を立てる）
+    ell(cx, cy, 25, 27);
+    ctx.fillStyle = "#33201a";
     ctx.fill();
-    const ix = cx + inward, iy = cy - 1.6;
-    const grad = ctx.createRadialGradient(ix, iy + 3, 2, ix, iy, 17.5);
-    grad.addColorStop(0, css(mix(irisCol, [255, 240, 210], 0.38)));
-    grad.addColorStop(0.55, css(irisCol));
-    grad.addColorStop(1, css(mix(irisCol, [30, 16, 8], 0.5)));
-    ell(ix, iy, 16.1, 18.1);
+    // 白い強膜
+    ell(cx, cy, 23.2, 25.2);
+    ctx.fillStyle = "#fffdf8";
+    ctx.fill();
+    // 虹彩（強膜リングが上下左右に残る大きさ）
+    const ix = cx + inward, iy = cy - 1.4;
+    const grad = ctx.createRadialGradient(ix, iy + 4, 2, ix, iy, 19);
+    grad.addColorStop(0, css(mix(irisCol, [255, 236, 196], 0.5)));
+    grad.addColorStop(0.5, css(irisCol));
+    grad.addColorStop(0.85, css(mix(irisCol, [52, 28, 12], 0.42)));
+    grad.addColorStop(1, css(mix(irisCol, [30, 16, 8], 0.62)));
+    ell(ix, iy, 17.6, 19.4);
     ctx.fillStyle = grad;
     ctx.fill();
-    ell(ix, iy, 9.0, 10.3);
-    ctx.fillStyle = "#1d1210";
+    // 虹彩の放射状の筋
+    ctx.save();
+    ell(ix, iy, 17.6, 19.4);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(60,32,14,0.28)";
+    ctx.lineWidth = 1.1;
+    for (let k = 0; k < 18; k++) {
+      const a = k / 18 * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(ix + Math.cos(a) * 8.5, iy + Math.sin(a) * 9.5);
+      ctx.lineTo(ix + Math.cos(a) * 17.4, iy + Math.sin(a) * 19.2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // 丸い瞳孔
+    ell(ix, iy, 9.4, 10.6);
+    ctx.fillStyle = "#1a100d";
     ctx.fill();
     // ハイライト: モデルでは瞳の右上（テクスチャでは右下）が大、
     // 左下（テクスチャでは左上）が小
-    ell(ix + 4.6, iy + 5.4, 4.3, 4.3);
+    ell(ix + 5.2, iy + 6.2, 5.0, 5.0);
     ctx.fillStyle = "#ffffff";
     ctx.fill();
-    ell(ix - 5.2, iy - 6.8, 1.8, 1.8);
+    ell(ix - 6.0, iy - 7.6, 2.1, 2.1);
     ctx.fill();
-    // 上まぶたの線（モデル上側＝テクスチャ下側の弧）を太く
+    ell(ix - 3.4, iy + 9.8, 1.3, 1.3);
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    ctx.fill();
+    // 上まぶたの線（モデル上側＝テクスチャ下側の弧）を太く、
+    // 目尻は少しだけ跳ね上げる
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 19.2, 20.8, 0, Math.PI * 0.12, Math.PI * 0.88);
-    ctx.strokeStyle = "#3a241c";
-    ctx.lineWidth = 3.1;
+    ctx.ellipse(cx, cy, 23.8, 25.8, 0, Math.PI * 0.1, Math.PI * 0.9);
+    ctx.strokeStyle = "#33201a";
+    ctx.lineWidth = 4.4;
+    ctx.stroke();
+    // 下まぶたの薄い線
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 23.4, 25.4, 0, Math.PI * 1.18, Math.PI * 1.82);
+    ctx.strokeStyle = "rgba(51,32,26,0.4)";
+    ctx.lineWidth = 2.0;
     ctx.stroke();
   }
 }
@@ -8242,9 +8324,16 @@ function breedTexture(breedIdx) {
     const c2 = hash2(ix, iy + 1), d2 = hash2(ix + 1, iy + 1);
     return a + (b - a) * sx + (c2 - a) * sy + (a - b - c2 + d2) * sx * sy;
   };
-  const furStreak = (x, y) =>
-    vnoise(x / 3.1, y / 17) * 0.55 + vnoise(x / 1.35 + 40, y / 7.5) * 0.27
-    + vnoise(x / 0.62 + 90, y / 3.4) * 0.18 - 0.5;
+  // 毛束ノイズは品種によらないので1回だけ全画素分を焼いて共有する
+  if (!_furStreakMap) {
+    _furStreakMap = new Float32Array(512 * 512);
+    for (let y = 0; y < 512; y++)
+      for (let x = 0; x < 512; x++)
+        _furStreakMap[y * 512 + x] =
+          vnoise(x / 3.1, y / 17) * 0.55 + vnoise(x / 1.35 + 40, y / 7.5) * 0.27
+          + vnoise(x / 0.62 + 90, y / 3.4) * 0.18 - 0.5;
+  }
+  const furStreak = (x, y) => _furStreakMap[y * 512 + x];
   // 毛・縞・腹・目だけを品種色へ写し、ピンクの内耳/頬と白いハイライトは残す。
   // 模様の塗り分け（UV座標で部位が決まる: 上半分が頭〜胴で顔の中心が
   // u=0.5、下半分に脚・尻尾・耳の島）も同じ1周で済ませる。
@@ -8265,7 +8354,7 @@ function breedTexture(breedIdx) {
       if (c === 3) {
         // クリームの腹・口元にも毛束の流れを薄く入れる
         const fs = furStreak(x, y) * 0.5 + 0.5;
-        const fm = 0.955 + fs * 0.09;
+        const fm = 0.93 + fs * 0.15;
         d[p] = cream[0] * fm; d[p + 1] = cream[1] * fm; d[p + 2] = cream[2] * fm;
         continue;
       }
@@ -8284,9 +8373,10 @@ function breedTexture(breedIdx) {
           sh += (0.99 - sh) * (1 - dotD) * (pattern === "tabby" ? 0.55 : 1);
         }
       }
-      let r = Math.min(255, (stripe[0] + (body[0] - stripe[0]) * t) * sh);
-      let g = Math.min(255, (stripe[1] + (body[1] - stripe[1]) * t) * sh);
-      let b = Math.min(255, (stripe[2] + (body[2] - stripe[2]) * t) * sh);
+      const tt = 0.32 + t * 0.68; // 縞は毛色へ寄せて柔らかく
+      let r = Math.min(255, (stripe[0] + (body[0] - stripe[0]) * tt) * sh);
+      let g = Math.min(255, (stripe[1] + (body[1] - stripe[1]) * tt) * sh);
+      let b = Math.min(255, (stripe[2] + (body[2] - stripe[2]) * tt) * sh);
       if (pattern === "tuxedo") {
         // ハチワレ: 顔の左半分（u>0.5）が白、右半分と体は黒。腹は元から白
         const u = x / 512;
@@ -8314,19 +8404,98 @@ function breedTexture(breedIdx) {
       const u2 = x / 512;
       const faceDist = ((u2 - 0.5) / 0.2) ** 2 + ((v - 0.33) / 0.17) ** 2;
       const furAmt = faceDist < 1 ? 0.25 : 1;
-      const fm = 1 + furStreak(x, y) * 0.2 * furAmt;
+      const fm = 1 + furStreak(x, y) * 0.3 * furAmt;
       d[p] = r * fm; d[p + 1] = g * fm; d[p + 2] = b * fm;
     }
   }
   ctx.putImageData(img, 0, 0);
-  paintDollFace(ctx, coat, cream, eye);
-  const tex = new THREE.CanvasTexture(cv);
+  // 1024へ拡大してから毛束ストロークと顔を描く。512のままだと
+  // プレビュー・近距離で顔と毛並みがぼやけて「低解像度」に見える
+  const big = document.createElement("canvas");
+  big.width = big.height = 1024;
+  const bctx = big.getContext("2d");
+  bctx.imageSmoothingEnabled = true;
+  bctx.imageSmoothingQuality = "high";
+  bctx.drawImage(cv, 0, 0, 1024, 1024);
+  // 毛束の流れ: 縦方向にそろえた短い筆致を全面へ。明暗2色を
+  // 重ねて、滑らかなプラ質感をぬいぐるみの毛並みに寄せる
+  {
+    let fseed = 1234567;
+    const frnd = () => (fseed = (fseed * 16807) % 2147483647) / 2147483647;
+    bctx.lineCap = "round";
+    for (let i = 0; i < 9000; i++) {
+      const x = frnd() * 1024, y = frnd() * 1024;
+      // 顔の中心（目・マズル）は後で描き直すので薄くする
+      const faceD = ((x - 512) / 190) ** 2 + ((y - 210) / 150) ** 2;
+      const aMul = faceD < 1 ? 0.25 : 1;
+      const len = 12 + frnd() * 24;
+      const sway = (frnd() - 0.5) * 7;
+      const dark = frnd() < 0.52;
+      bctx.strokeStyle = dark
+        ? `rgba(58,32,20,${(0.05 + frnd() * 0.09) * aMul})`
+        : `rgba(255,252,246,${(0.06 + frnd() * 0.11) * aMul})`;
+      bctx.lineWidth = 1.6 + frnd() * 1.9;
+      bctx.beginPath();
+      bctx.moveTo(x, y);
+      bctx.quadraticCurveTo(x + sway * 0.4, y + len * 0.55, x + sway, y + len);
+      bctx.stroke();
+    }
+  }
+  bctx.save();
+  bctx.scale(2, 2);
+  paintDollFace(bctx, coat, cream, eye);
+  bctx.restore();
+  const tex = new THREE.CanvasTexture(big);
   tex.flipY = false;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = _maxAniso;
   _breedTexCache.set(breedIdx, tex);
   return tex;
+}
+// ファーシェル用アルファ: 毛束の点描。顔の中心（目・マズル）だけ
+// 空けて、目に毛が被らないようにする。UVは品種テクスチャと共通
+var _furAlphaTex = null;
+function furAlphaTexture() {
+  if (_furAlphaTex) return _furAlphaTex;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 512;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, 512, 512);
+  let seed = 987654;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 26000; i++) {
+    const x = rnd() * 512, y = rnd() * 512;
+    const faceD = ((x - 256) / 92) ** 2 + ((y - 105) / 72) ** 2;
+    if (faceD < 1) continue;
+    const v = 90 + (rnd() * 165 | 0);
+    ctx.strokeStyle = `rgb(${v},${v},${v})`;
+    ctx.lineWidth = 0.8 + rnd() * 1.1;
+    const len = 3.5 + rnd() * 5;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rnd() - 0.5) * 2.4, y + len);
+    ctx.stroke();
+  }
+  _furAlphaTex = new THREE.CanvasTexture(cv);
+  _furAlphaTex.flipY = false;
+  _furAlphaTex.wrapS = _furAlphaTex.wrapT = THREE.RepeatWrapping;
+  return _furAlphaTex;
+}
+// スキニング対応の法線方向オフセット（輪郭線・ファーシェル共通）。
+// begin_vertexで膨らませてからスキニングが掛かるので骨の動きに追従する
+function offsetShellMaterial(material, width) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uShellW = { value: width };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uShellW;")
+      .replace("#include <begin_vertex>",
+        "#include <begin_vertex>\ntransformed += normal * uShellW;");
+  };
+  material.customProgramCacheKey = () => "nekoten-shell-" + width;
+  return material;
 }
 const CAT3D_SCALE = 3.3; // 元モデル高0.562 -> 約1.85（試合画面で顔が読める大きさ）
 function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
@@ -8346,22 +8515,61 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   else if (coat.name === "白猫") { shape.x = 1.03; }
   else if (coat.name === "茶トラ猫") { shape.z = 1.04; }
   const wrap = new THREE.Group();
-  wrap.scale.set(CAT3D_SCALE * shape.x, CAT3D_SCALE * shape.y, CAT3D_SCALE * shape.z);
+  // ちびキャラ比率: 横に丸く、縦を少し詰めて頭の存在感を上げる
+  wrap.scale.set(CAT3D_SCALE * shape.x * 1.05, CAT3D_SCALE * shape.y * 0.96,
+    CAT3D_SCALE * shape.z * 1.04);
   wrap.add(model);
   bodyG.add(wrap);
   const breedTex = breedTexture(breedIdx);
-  const mat = addRim(new THREE.MeshStandardMaterial({
-    map: breedTex, bumpMap: breedTex, bumpScale: 0.16,
-    roughness: 0.93, metalness: 0 }), 0.15);
+  // トゥーンシェーディング＋リムライト。標準マテリアルの滑らかな
+  // 陰影はプラ製フィギュアに見えるので、段のある影で人形らしくする
+  const mat = addRim(new THREE.MeshToonMaterial({
+    map: breedTex, gradientMap: toonRamp(),
+    bumpMap: breedTex, bumpScale: 0.6 }), 0.3);
+  // 輪郭線の色: 毛色を沈めた暖色。白猫でも読めるよう明度に上限
+  const outlineCol = new THREE.Color(coat.stripe ?? coat.body)
+    .lerp(new THREE.Color(0x2a1a20), 0.55);
+  if (outlineCol.r + outlineCol.g + outlineCol.b > 1.15)
+    outlineCol.multiplyScalar(1.15 / (outlineCol.r + outlineCol.g + outlineCol.b));
+  const detailCat = isLocal || detail;
+  const furTex = furAlphaTexture();
+  const shellLayers = SOFTWARE_GL ? []
+    : detailCat
+      ? [{ w: 0.0038, cut: 0.46 }, { w: 0.0078, cut: 0.66 }]
+      : [{ w: 0.006, cut: 0.6 }];
+  const skinMeshes = [];
   model.traverse((o) => {
     if (!o.isMesh) return;
     o.material = mat;
     o.castShadow = true;
     o.frustumCulled = false; // スキニングで境界がずれて消えるのを防ぐ
     // 自分とプレビューはLOD0、他猫はモバイルLOD1（12匹の負荷対策）
-    if (o.name.includes("LOD0")) o.visible = isLocal || detail;
-    if (o.name.includes("LOD1")) o.visible = !(isLocal || detail);
+    if (o.name.includes("LOD0")) o.visible = detailCat;
+    if (o.name.includes("LOD1")) o.visible = !detailCat;
+    if (o.visible && o.isSkinnedMesh) skinMeshes.push(o);
   });
+  // 輪郭線とファーシェルは同じ骨格を共有する複製メッシュで重ねる
+  for (const src of skinMeshes) {
+    const outline = new THREE.SkinnedMesh(src.geometry,
+      offsetShellMaterial(new THREE.MeshBasicMaterial({
+        color: outlineCol, side: THREE.BackSide }), detailCat ? 0.009 : 0.011));
+    outline.bind(src.skeleton, src.bindMatrix);
+    outline.frustumCulled = false;
+    outline.castShadow = false;
+    outline.receiveShadow = false;
+    src.parent.add(outline);
+    for (const layer of shellLayers) {
+      const shell = new THREE.SkinnedMesh(src.geometry,
+        offsetShellMaterial(addRim(new THREE.MeshToonMaterial({
+          map: breedTex, gradientMap: toonRamp(),
+          alphaMap: furTex, alphaTest: layer.cut }), 0.34), layer.w));
+      shell.bind(src.skeleton, src.bindMatrix);
+      shell.frustumCulled = false;
+      shell.castShadow = false;
+      shell.receiveShadow = false;
+      src.parent.add(shell);
+    }
+  }
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
   for (const clip of cat3dTemplate.animations)
@@ -8375,15 +8583,19 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   const tweak = (name, t) => { if (bones[name]) boneTweaks.push({ bone: bones[name], ...t }); };
   // 全品種共通のドールルック: 横に広すぎる頭を少し細く丸く、耳は
   // 小さめに外へ開き、尻尾は太く丸い先端に見せる（品種差分は下で上書き）
-  tweak("Head", { scaleXYZ: [0.93, 1.02, 0.97] });
-  tweak("Ear_L", { scaleAll: 0.86, rotZ: 0.1 });
-  tweak("Ear_R", { scaleAll: 0.86, rotZ: -0.1 });
-  for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.15 });
+  tweak("Head", { scaleXYZ: [1.02, 1.1, 1.04] });
+  tweak("Ear_L", { scaleAll: 0.8, rotZ: 0.12 });
+  tweak("Ear_R", { scaleAll: 0.8, rotZ: -0.12 });
+  for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.34 });
+  for (const n of ["FrontUpperLeg_L", "FrontUpperLeg_R",
+      "BackUpperLeg_L", "BackUpperLeg_R",
+      "FrontLowerLeg_L", "FrontLowerLeg_R",
+      "BackLowerLeg_L", "BackLowerLeg_R"]) tweak(n, { scaleXZ: 1.22 });
   if (coat.name === "スコティッシュフォールド") {
     // 折れ耳を強く前に倒し、小さくして丸顔を際立たせる
     tweak("Ear_L", { rotX: 1.3, scaleAll: 0.82 });
     tweak("Ear_R", { rotX: 1.3, scaleAll: 0.82 });
-    tweak("Head", { scaleXYZ: [1.0, 1.02, 1.0] });
+    tweak("Head", { scaleXYZ: [1.13, 1.11, 1.07] });
     for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.2 });
   }
   if (coat.name === "マンチカン") {
@@ -8397,16 +8609,16 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     // 房毛の耳（縦に長く外へ開く）＋一番太い尻尾＋大きな頭
     tweak("Ear_L", { scaleXYZ: [0.92, 1.38, 0.92], rotZ: 0.16 });
     tweak("Ear_R", { scaleXYZ: [0.92, 1.38, 0.92], rotZ: -0.16 });
-    tweak("Head", { scaleXYZ: [1.0, 1.04, 1.02] });
+    tweak("Head", { scaleXYZ: [1.12, 1.13, 1.09] });
     for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.68 });
   }
   if (coat.name === "サイベリアン") {
-    tweak("Head", { scaleXYZ: [0.98, 1.03, 1.0] });
+    tweak("Head", { scaleXYZ: [1.05, 1.11, 1.06] });
     for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.55 });
   }
   if (coat.name === "ペルシャ猫") {
     // 平たい顔（横に広く前後に薄い頭）＋小さな耳＋太い尻尾
-    tweak("Head", { scaleXYZ: [1.04, 0.99, 0.9] });
+    tweak("Head", { scaleXYZ: [1.16, 1.06, 0.97] });
     tweak("Ear_L", { rotX: 0.35, scaleAll: 0.78 });
     tweak("Ear_R", { rotX: 0.35, scaleAll: 0.78 });
     for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.5 });
@@ -8414,7 +8626,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   if (coat.name === "シャム猫") {
     tweak("Ear_L", { scaleXYZ: [1.12, 1.3, 1.12] });
     tweak("Ear_R", { scaleXYZ: [1.12, 1.3, 1.12] });
-    tweak("Head", { scaleXYZ: [0.88, 1.04, 1.03] });
+    tweak("Head", { scaleXYZ: [0.98, 1.12, 1.1] });
     for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 0.66, scaleY: 1.22 });
   }
   if (coat.name === "白猫")
@@ -8427,7 +8639,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     g.add(marker);
   }
   const baseScale = 1 + ((coat.scale ?? 1) - 1) * 0.7;
-  const effH = 0.562 * CAT3D_SCALE * shape.y * baseScale;
+  const effH = 0.562 * CAT3D_SCALE * shape.y * 0.96 * baseScale;
   const effW = 0.4 * CAT3D_SCALE * shape.x * baseScale;
   const crown = makeCrown();
   crown.position.set(0, effH * 0.94, 0);
@@ -8548,8 +8760,8 @@ function applyCatFace(u, now, i, mode, gesture) {
   }
   // --- 尻尾: 根元から先へ遅れて伝わるゆらぎ。優勝は大きく速く、
   // スタンは垂れて弱く、落下はバランスを取るように大きく振る
-  const tailAmp = mode === "winner" ? 0.34 : mode === "falling" ? 0.3
-    : mode === "stunned" ? 0.07 : mode === "run" ? 0.13 : 0.19;
+  const tailAmp = mode === "winner" ? 0.42 : mode === "falling" ? 0.38
+    : mode === "stunned" ? 0.08 : mode === "run" ? 0.17 : 0.23;
   const tailFreq = mode === "winner" ? 7.5 : mode === "falling" ? 6.4
     : mode === "run" ? 4.6 : 2.7;
   u.tailFacePhase = (u.tailFacePhase ?? i * 1.37) + tailFreq * 0.016;
@@ -9477,7 +9689,7 @@ function cloudTextures() {
     // 3) 塊ごとの上面ハイライトと右側の暖色リム
     ctx.lineCap = "round";
     for (const pf of puffs) {
-      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
       ctx.lineWidth = Math.max(3, pf.r * 0.09);
       ctx.beginPath();
       ctx.arc(pf.x, pf.y, pf.r * 0.78, Math.PI * 1.12, Math.PI * 1.72);
@@ -10323,7 +10535,7 @@ class CatSurvivalGame {
         defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
         uniforms: {
           uSunDir: { value: new THREE.Vector3(0.55, 0.15, -0.82).normalize() },
-          uTop: { value: new THREE.Color(0x1463c4) },
+          uTop: { value: new THREE.Color(0x2a7cd6) },
           uMid: { value: new THREE.Color(0x2b9be8) },
           uHorizon: { value: new THREE.Color(0x8fd4f5) },
           uLow: { value: new THREE.Color(0xff8fbe) },
@@ -10459,7 +10671,7 @@ class CatSurvivalGame {
         this.scene.add(arc);
         return arc;
       };
-      mergedBands(rainbowCols.map((col, i) => [35 - i * 1.55, 0.85, col]), 0.84);
+      mergedBands(rainbowCols.map((col, i) => [35 - i * 1.55, 0.85, col]), 0.62);
       mergedBands([...rainbowCols].reverse().map((col, i) =>
         [43 - i * 1.2, 0.62, col]), 0.24);
       mergedBands([[27, 4.2, 0xfff2f8]], 0.07, true);
@@ -10577,8 +10789,8 @@ class CatSurvivalGame {
         defines: SOFTWARE_GL ? { CHEAP: 1 } : {},
         uniforms: {
           uTime: { value: 0 },
-          uNear: { value: new THREE.Color(0x14a8dc) },
-          uMid: { value: new THREE.Color(0x0f7fc4) },
+          uNear: { value: new THREE.Color(0x2fb3e2) },
+          uMid: { value: new THREE.Color(0x2b93d2) },
           uFar: { value: new THREE.Color(0x2b74c8) },
           uHorizon: { value: new THREE.Color(0x6fa8e0) },
           uSun: { value: new THREE.Color(0xffe2a0) }
@@ -10612,7 +10824,7 @@ class CatSurvivalGame {
             col = mix(col, uHorizon, smoothstep(128.0, 196.0, r) * 0.8);
             // うねりの明暗
             float swell = noise(xz * 0.055 + vec2(uTime * 0.03, uTime * 0.017));
-            col *= 0.86 + swell * 0.26;
+            col *= 0.92 + swell * 0.15;
             // 波の谷を深い青に沈めて海面の起伏を読む
             col = mix(col * vec3(0.55, 0.72, 1.05), col,
                       smoothstep(0.25, 0.75, swell));
@@ -10627,13 +10839,13 @@ class CatSurvivalGame {
             float ripple = sin(r * 0.9 - uTime * 0.9 + noise(xz * 0.09) * 4.0);
             float foamLine2 = smoothstep(0.94, 1.0, ripple * 0.5 + 0.5);
             float foamFade = 1.0 - smoothstep(48.0, 150.0, r) * 0.45;
-            col = mix(col, vec3(1.0), (foamLine * 0.34 + foamLine2 * 0.12) * foamFade);
+            col = mix(col, vec3(1.0), (foamLine * 0.17 + foamLine2 * 0.06) * foamFade);
             // 細かいきらめき
             vec2 cell = floor(xz * 1.7);
             float h = hash(cell);
             float twinkle = smoothstep(0.86, 1.0, sin(uTime * 2.2 + h * 39.0) * 0.5 + 0.5);
             float sparkle = step(0.93, h) * twinkle;
-            col += vec3(1.0, 0.98, 0.92) * sparkle * 0.5 * foamFade;
+            col += vec3(1.0, 0.98, 0.92) * sparkle * 0.28 * foamFade;
             // 太陽の反射路（太陽方位へ伸びる金の帯）
             vec2 sunXZ = normalize(vec2(0.52, -0.75));
             float align = max(dot(normalize(xz + vec2(0.001)), sunXZ), 0.0);
@@ -10798,8 +11010,8 @@ class CatSurvivalGame {
         ctx.beginPath(); ctx.ellipse(x + dx, y + dy, r * 0.82, r, (x - 256) * 0.004, 0, 7); ctx.fill();
       }
     };
-    paw(0, 9, "rgba(255,255,255,0.8)");
-    paw(0, 0, "rgba(96,58,78,0.12)");
+    paw(0, 9, "rgba(255,255,255,0.42)");
+    paw(0, 0, "rgba(96,58,78,0.07)");
     paw(0, -5, "rgba(96,58,78,0.05)");
     // 縫い目のダッシュ円（2重: 白糸＋影）
     ctx.lineCap = "round";
@@ -10815,7 +11027,7 @@ class CatSurvivalGame {
     ctx.strokeStyle = "rgba(96,58,78,0.35)";
     ctx.lineWidth = 10;
     ctx.beginPath(); ctx.arc(256, 259, 242, 0, 7); ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
     ctx.lineWidth = 12;
     ctx.beginPath(); ctx.arc(256, 256, 242, 0, 7); ctx.stroke();
     this._tileTex = finishTex(new THREE.CanvasTexture(cv));
@@ -12916,17 +13128,17 @@ class CatSurvivalGame {
       if (tongue) tongue.visible = winnerPose;
       // スクワッシュは平滑化し、上昇速度で連続的に伸ばす（体積保存）
       u.squashSm ??= 0;
-      u.squashSm += (Math.min(0.25, cat.squash || 0) - u.squashSm)
+      u.squashSm += (Math.min(0.3, cat.squash || 0) - u.squashSm)
         * Math.min(1, animDt * 22);
       const sq = u.squashSm;
       const crouch = cat.crouch || 0;
-      const stretch = cat.pounced ? 0.2
+      const stretch = cat.pounced ? 0.27
         : !cat.grounded ? Math.min(0.16, Math.max(-0.05, cat.vy * 0.016)) : 0;
       const breathe = cat.grounded && speed <= 0.5 && !stunned
         ? Math.sin(now * 0.0034 + i * 1.6) * 0.016 : 0;
       // 着地の潰れに上限を付ける（パンケーキ状に潰れない）
-      const squashY = Math.max(0.84, 1 - sq - crouch * 0.2 - (stunned ? 0.07 : 0));
-      const squashXZ = Math.min(1.12, 1 + sq * 0.5 + crouch * 0.1 + (stunned ? 0.05 : 0));
+      const squashY = Math.max(0.79, 1 - sq - crouch * 0.2 - (stunned ? 0.07 : 0));
+      const squashXZ = Math.min(1.16, 1 + sq * 0.5 + crouch * 0.1 + (stunned ? 0.05 : 0));
       const stretchAmt = u.gesture?.kind === "stretch" ? u.gesture.amt : 0;
       bodyG.scale.set(
         baseScale * (u.scaleXZ ?? 1)
@@ -12946,17 +13158,17 @@ class CatSurvivalGame {
             + (stunned ? Math.sin(now * 0.007 + i) * 0.1 : 0)
           : THREE.MathUtils.clamp(-cat.vy * 0.03, -0.42, 0.52);
         bodyG.rotation.z = (running ? Math.sin(ph) * 0.05 * u.runBlend
-          : stunned ? Math.sin(now * 0.006 + i) * 0.14 : 0) * (u.is3D ? 0.45 : 1)
+          : stunned ? Math.sin(now * 0.006 + i) * 0.14 : 0) * (u.is3D ? 0.72 : 1)
           // 方向転換では体を内側へ傾ける（急転換でも滑って見えない）
           + THREE.MathUtils.clamp(-(u.yawVel || 0) * 0.03, -0.16, 0.16)
             * (cat.grounded ? 1 : 0.35) * (0.35 + 0.65 * u.runBlend);
         // パンチの腰のひねり
-        bodyG.rotation.y = punchWind * 0.22 - punchSwing * 0.34;
+        bodyG.rotation.y = punchWind * 0.3 - punchSwing * 0.46;
       }
       u.landT = Math.max(0, (u.landT || 0) - animDt);
       bodyG.position.y = baseY
         - (u.landT > 0 ? Math.sin((1 - u.landT / 0.14) * Math.PI) * 0.055 : 0)
-        + (running ? (0.5 - Math.cos(ph) * 0.5) * (0.045 + Math.min(speed, 6) * 0.008) * u.runBlend * (u.is3D ? 0.3 : 1) : 0)
+        + (running ? (0.5 - Math.cos(ph) * 0.5) * (0.045 + Math.min(speed, 6) * 0.008) * u.runBlend * (u.is3D ? 0.6 : 1) : 0)
         + (winnerPose ? Math.abs(Math.sin(now * 0.0075)) * 0.16 * (u.is3D ? 0.6 : 1) : 0)
         + (game.phase === "title" ? Math.abs(Math.sin(now * 0.0032 + i * 1.15)) * 0.07 * (u.is3D ? 0.35 : 1) : 0);
       // 頭上表示の積み上げは画面上方向で決める。スプライトはカメラ正対で
@@ -13188,8 +13400,8 @@ class CatSurvivalGame {
           const hgt = Math.max(0, cat.y - groundY);
           const sc = THREE.MathUtils.clamp(1.15 - hgt * 0.045, 0.35, 1.15);
           this.dummy.position.set(cat.x, groundY + 0.065, cat.z);
-          this.dummy.scale.setScalar(sc * 1.22 * (cat.breed === 8 ? 1.2 : cat.breed === 10 ? 1.15 : 1));
-          alphaAttr.setX(i, THREE.MathUtils.clamp(0.62 - hgt * 0.024, 0.14, 0.62));
+          this.dummy.scale.setScalar(sc * 1.08 * (cat.breed === 8 ? 1.2 : cat.breed === 10 ? 1.15 : 1));
+          alphaAttr.setX(i, THREE.MathUtils.clamp(0.72 - hgt * 0.028, 0.16, 0.72));
         }
         this.dummy.rotation.set(-Math.PI / 2, 0, 0);
         this.dummy.updateMatrix();
@@ -14308,8 +14520,8 @@ function initPreview() {
   previewScene = new THREE.Scene();
   // 正面〜斜めから顔が大きく見える向き
   previewCamera = new THREE.PerspectiveCamera(30, 230 / 190, 0.1, 50);
-  previewCamera.position.set(0.78, 1.18, 3.95);
-  previewCamera.lookAt(0, 0.72, 0);
+  previewCamera.position.set(0.66, 1.16, 3.68);
+  previewCamera.lookAt(0, 0.76, 0);
   previewScene.add(new THREE.HemisphereLight(0xd6ecff, 0xffe0c8, 0.95));
   const sun = new THREE.DirectionalLight(0xffe9c9, 2.45);
   sun.position.set(3, 5, 4);
@@ -14348,6 +14560,7 @@ function initPreview() {
     previewRenderer = null;
   }
   if (previewScene) setPreviewBreed(selectedBreed);
+  if (cat3dTemplate) setTimeout(renderBreedIcons, 250);
 }
 function setPreviewBreed(i) {
   if (!previewScene) return;
@@ -14355,7 +14568,7 @@ function setPreviewBreed(i) {
   previewCat = makeCat(0, i, false, true);
   // 3D猫はプレビュー枠いっぱいに、スプライト時は従来の収め方
   previewCat.scale.setScalar(previewCat.userData.is3D
-    ? Math.min(0.92, 1.5 / (previewCat.userData.spriteH || 1.85)) : 0.84);
+    ? Math.min(0.97, 1.56 / (previewCat.userData.spriteH || 1.85)) : 0.84);
   // プレビューは目が大きく開くidle（idle_altは半目で眠そうに見える）
   if (previewCat.userData.is3D && previewCat.userData.actions.idle) {
     previewCat.userData.actions.idle.reset().play();
@@ -14364,9 +14577,10 @@ function setPreviewBreed(i) {
   previewScene.add(previewCat);
 }
 let previewFrame = 0;
+let iconRendering = false;
 (function previewLoop(now) {
   requestAnimationFrame(previewLoop);
-  if (!previewRenderer || !previewCat) return;
+  if (!previewRenderer || !previewCat || iconRendering) return;
   if ((previewFrame++ & 1) === 1 && previewHop <= 0) return;
   if (screen !== "title" && screen !== "lobby") { previewLastNow = now; return; }
   // 回転ホップは実時間で進める（低fpsでも後ろ向きのまま固まらない）
@@ -14468,6 +14682,64 @@ let previewFrame = 0;
   }
   previewRenderer.render(previewScene, previewCamera);
 })(performance.now());
+// 選択グリッドのアイコンを、プレビュー・試合中と同じ3D猫の
+// 顔アップ描画に差し替える（2D絵と3Dの画風差をなくす）。
+// 1種ずつ空き時間に描き、終わるまではSVGアイコンのまま
+let breedIconsDone = false;
+function renderBreedIcons() {
+  if (breedIconsDone || !previewRenderer || !cat3dTemplate) return;
+  breedIconsDone = true;
+  const iconScene = new THREE.Scene();
+  iconScene.add(new THREE.HemisphereLight(0xd6ecff, 0xffe0c8, 0.95));
+  const sun = new THREE.DirectionalLight(0xffe9c9, 2.45);
+  sun.position.set(3, 5, 4);
+  iconScene.add(sun);
+  const fill = new THREE.DirectionalLight(0xd6ecff, 0.5);
+  fill.position.set(-4, 1.5, 3);
+  iconScene.add(fill);
+  const rim = new THREE.DirectionalLight(0xffc4d6, 0.75);
+  rim.position.set(-3, 2.5, -3);
+  iconScene.add(rim);
+  const iconCam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+  iconCam.position.set(0.18, 1.18, 2.5);
+  iconCam.lookAt(0, 1.1, 0);
+  let next = 0;
+  const idle = (fn) => window.setTimeout(fn, 30);
+  const step = () => {
+    if (next >= BREEDS.length) return;
+    const i = next++;
+    try {
+      const cat = makeCat(0, i, false, true);
+      const u = cat.userData;
+      if (u.is3D && u.mixer) {
+        u.mixer.update(0.25);
+        applyBoneTweaks(u);
+        applyCatFace(u, 8000, 3, "title", null);
+      }
+      const ih = u.spriteH || 1.78;
+      iconCam.position.set(0.18, ih * 0.57, 3.05);
+      iconCam.lookAt(0, ih * 0.6, 0);
+      iconScene.add(cat);
+      iconRendering = true;
+      const pr = previewRenderer.getPixelRatio();
+      previewRenderer.setPixelRatio(1);
+      previewRenderer.setSize(192, 192, false);
+      previewRenderer.render(iconScene, iconCam);
+      const url = previewRenderer.domElement.toDataURL("image/png");
+      previewRenderer.setPixelRatio(pr);
+      previewRenderer.setSize(230, 190, false);
+      iconRendering = false;
+      iconScene.remove(cat);
+      for (const { chips } of breedPickers) {
+        const face = chips[i]?.querySelector(".breed-face");
+        if (face) face.innerHTML =
+          '<img alt="" src="' + url + '">';
+      }
+    } catch { iconRendering = false; }
+    idle(step);
+  };
+  idle(step);
+}
 refreshBreedPickers();
 game.setLocalBreed(selectedBreed);
 setTimeout(initPreview, 180);
@@ -14475,6 +14747,7 @@ setTimeout(initPreview, 180);
 onModelsReady = () => {
   game.refreshModels();
   setPreviewBreed(selectedBreed);
+  if (cat3dTemplate) setTimeout(renderBreedIcons, 250);
   const pill = $("loading-pill");
   $("loading-text").textContent = cat3dTemplate
     ? "3D猫の準備ができたよ" : "猫の絵で遊べます";
