@@ -6395,10 +6395,10 @@ const SOFTWARE_GL = (() => {
     if (!gl) return true;
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
     const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "") : "";
-    // レンダラ名が取れない環境はソフトウェア描画の可能性が高いので、
-    // 重い物理材質・ポストプロセスを最初から切って止まらないようにする。
-    if (!name) return true;
-    return /swiftshader|llvmpipe|software|angle \(google|mesa|virgl/i.test(name);
+    // 名前が取れない実機GPUをソフトウェア扱いしない。ここで決めるのは
+    // 解像度・層数・本数・影解像度などの性能段階だけで、画風は変えない。
+    if (!name) return false;
+    return /swiftshader|llvmpipe|software rasterizer|angle \(google[^)]*swiftshader|virgl/i.test(name);
   } catch { return false; }
 })();
 // ../../home/hatch/workspace/ts-spaces/mao-huorugaizu/client/src/game.ts
@@ -7514,7 +7514,6 @@ function fabricTexture() {
 // 薄い素材の輪郭が暖色に透ける。環境光そのものはHDRI環境マップが担い、
 // ここでは透過成分だけを物理材質へ足す。
 function addSubsurface(material, strength = 0.24, color = 0xff9a72) {
-  if (SOFTWARE_GL) return material;
   const prev = material.onBeforeCompile;
   const prevKey = material.customProgramCacheKey
     ? material.customProgramCacheKey() : "";
@@ -7558,7 +7557,7 @@ function naturalMat(color, opts = {}) {
     emissive: opts.emissive ?? 0x000000,
     transparent: !!opts.transparent, opacity: opts.opacity ?? 1
   });
-  return addSubsurface(m, (opts.rim ?? 0.22) * 0.42, opts.rimColor ?? 0xff9a72);
+  return m;
 }
 var mat = (color, opts = {}) => {
   const key = color + "|" + (opts.emissive ?? 0) + "|" + (opts.transparent ? 1 : 0) +
@@ -7574,11 +7573,13 @@ var mat = (color, opts = {}) => {
 // PBR材質の拡散・反射へ使う。外部ファイルなしで実在の空の光に寄せる。
 var _environmentTex = new WeakMap();
 function environmentTexture(renderer) {
-  if (SOFTWARE_GL || !renderer) return null;
+  if (!renderer) return null;
   if (_environmentTex.has(renderer)) return _environmentTex.get(renderer);
   const cv = document.createElement("canvas");
-  cv.width = 1024; cv.height = 512;
+  cv.width = SOFTWARE_GL ? 512 : 1024;
+  cv.height = SOFTWARE_GL ? 256 : 512;
   const ctx = cv.getContext("2d");
+  ctx.scale(cv.width / 1024, cv.height / 512);
   const sky = ctx.createLinearGradient(0, 0, 0, 512);
   sky.addColorStop(0, "#245f9e");
   sky.addColorStop(0.34, "#6fb3dd");
@@ -7615,12 +7616,14 @@ function environmentTexture(renderer) {
   const equirect = finishTex(new THREE.CanvasTexture(cv));
   equirect.mapping = THREE.EquirectangularReflectionMapping;
   let tex = equirect;
-  try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    tex = pmrem.fromEquirectangular(equirect).texture;
-    equirect.dispose();
-    pmrem.dispose();
-  } catch { /* equirectのまま使う */ }
+  if (!SOFTWARE_GL) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      tex = pmrem.fromEquirectangular(equirect).texture;
+      equirect.dispose();
+      pmrem.dispose();
+    } catch { /* equirectのまま使う */ }
+  }
   _environmentTex.set(renderer, tex);
   return tex;
 }
@@ -7646,10 +7649,10 @@ function mergeProp(o, strata = false) {
     });
   });
   o.clear();
-  const material = addSubsurface(new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.88, metalness: 0,
     envMapIntensity: 0.48, map: fabricTexture(),
-    bumpMap: fabricTexture(), bumpScale: 0.06 }), 0.07);
+    bumpMap: fabricTexture(), bumpScale: 0.06 });
   const merged = mergePartsIndexed(parts, material, true, strata);
   o.add(merged);
   return o;
@@ -7755,11 +7758,11 @@ function mergePartsIndexed(parts, material, bakeShade = false, strata = false) {
 var _naturalVertexMat = null;
 function naturalVertexMat() {
   if (!_naturalVertexMat)
-    _naturalVertexMat = addSubsurface(new THREE.MeshStandardMaterial({
+    _naturalVertexMat = new THREE.MeshStandardMaterial({
       color: 0xcfc8c0,
       vertexColors: true, roughness: 0.88, metalness: 0,
       envMapIntensity: 0.48, map: fabricTexture(),
-      bumpMap: fabricTexture(), bumpScale: 0.05 }), 0.07);
+      bumpMap: fabricTexture(), bumpScale: 0.05 });
   return _naturalVertexMat;
 }
 var _unitSphere = null;
@@ -8339,7 +8342,7 @@ function paintRealFace(ctx, coat, cream, eye) {
     }
   }
   // 目: 白目はほぼ見せず、虹彩がアーモンド形の開口を満たす。
-  const irisCol = mix(eye, [122, 82, 38], 0.16);
+  const irisCol = mix(eye, [122, 82, 38], 0.1);
   const almond = (cx, cy, rx, ry) => {
     ctx.beginPath();
     ctx.moveTo(cx - rx, cy);
@@ -8353,22 +8356,22 @@ function paintRealFace(ctx, coat, cream, eye) {
     const cy = 119;
     const side = cx < 256 ? -1 : 1;
     // 眼窩の影と上まぶたの毛の縁
-    almond(cx, cy + 1.2, 20.5, 16.8);
+    almond(cx, cy + 1.2, 22.2, 18.1);
     ctx.fillStyle = "rgba(43,27,20,0.72)";
     ctx.fill();
-    almond(cx, cy, 18.6, 15.2);
+    almond(cx, cy, 20.2, 16.5);
     ctx.fillStyle = "#e8e2d4";
     ctx.fill();
     ctx.save();
-    almond(cx, cy, 18.6, 15.2);
+    almond(cx, cy, 20.2, 16.5);
     ctx.clip();
     const ix = cx - side * 0.7, iy = cy + 0.4;
-    const grad = ctx.createRadialGradient(ix, iy + 3, 1.5, ix, iy, 17);
-    grad.addColorStop(0, css(mix(irisCol, [255, 226, 170], 0.42)));
+    const grad = ctx.createRadialGradient(ix, iy + 3, 1.5, ix, iy, 18.5);
+    grad.addColorStop(0, css(mix(irisCol, [255, 226, 170], 0.5)));
     grad.addColorStop(0.38, css(irisCol));
     grad.addColorStop(0.78, css(mix(irisCol, [54, 34, 16], 0.34)));
     grad.addColorStop(1, css(mix(irisCol, [28, 18, 10], 0.58)));
-    ell(ix, iy, 16.4, 15.8);
+    ell(ix, iy, 17.8, 17.1);
     ctx.fillStyle = grad;
     ctx.fill();
     // 虹彩の放射状の筋と斑点
@@ -8383,61 +8386,62 @@ function paintRealFace(ctx, coat, cream, eye) {
       ctx.quadraticCurveTo(
         ix + Math.cos(a + wobble * 0.035) * 10,
         iy + Math.sin(a + wobble * 0.035) * 10,
-        ix + Math.cos(a) * 16.1, iy + Math.sin(a) * 15.5);
+        ix + Math.cos(a) * 17.4, iy + Math.sin(a) * 16.8);
       ctx.stroke();
     }
     // 瞳孔周りの明るい輪と外縁の濃い輪
-    ell(ix, iy, 15.7, 15.1);
+    ell(ix, iy, 17.0, 16.4);
     ctx.strokeStyle = "rgba(35,22,13,0.66)";
     ctx.lineWidth = 2.1;
     ctx.stroke();
-    ell(ix, iy, 5.4, 10.6);
+    ell(ix, iy, 5.8, 11.4);
     ctx.strokeStyle = css(mix(irisCol, [255, 238, 190], 0.48), 0.72);
     ctx.lineWidth = 1.25;
     ctx.stroke();
     // 縦長の瞳孔。明るい屋外でも真っ黒な線にせず、楕円の厚みを残す。
-    ell(ix, iy, 3.55, 10.1);
+    ell(ix, iy, 3.8, 10.9);
     ctx.fillStyle = "#120d0b";
     ctx.fill();
     // 角膜反射: 主光は小さく鋭く、下側に空と地面の弱い映り込み。
-    ell(ix + 4.7, iy + 5.4, 2.45, 2.45);
+    ell(ix + 5.1, iy + 5.8, 3.0, 3.0);
     ctx.fillStyle = "rgba(255,255,255,0.96)";
     ctx.fill();
-    ell(ix - 5.4, iy - 6.4, 1.05, 1.05);
+    ell(ix - 5.8, iy - 6.9, 1.25, 1.25);
     ctx.fillStyle = "rgba(255,255,255,0.72)";
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 13.8, 13.2, 0, Math.PI * 1.08, Math.PI * 1.48);
+    ctx.ellipse(ix, iy, 15.0, 14.3, 0, Math.PI * 1.08, Math.PI * 1.48);
     ctx.strokeStyle = "rgba(190,226,255,0.34)";
     ctx.lineWidth = 2.0;
     ctx.stroke();
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 13.2, 12.7, 0, Math.PI * 0.12, Math.PI * 0.42);
+    ctx.ellipse(ix, iy, 14.3, 13.7, 0, Math.PI * 0.12, Math.PI * 0.42);
     ctx.strokeStyle = "rgba(255,205,160,0.2)";
     ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
     // 上まぶた（モデル上側＝テクスチャ下側）と下まぶたの毛の線
     ctx.beginPath();
-    ctx.moveTo(cx - 19.5, cy - 0.5);
-    ctx.quadraticCurveTo(cx - 6, cy - 16.2, cx + 8, cy - 15.2);
-    ctx.quadraticCurveTo(cx + 16, cy - 13.6, cx + 19.5, cy - 0.5);
+    ctx.moveTo(cx - 21.2, cy - 0.5);
+    ctx.quadraticCurveTo(cx - 6, cy - 17.6, cx + 8, cy - 16.5);
+    ctx.quadraticCurveTo(cx + 17, cy - 14.7, cx + 21.2, cy - 0.5);
     ctx.strokeStyle = "rgba(43,27,20,0.78)";
     ctx.lineWidth = 2.5;
     ctx.lineCap = "round";
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx - 18.2, cy + 1.2);
-    ctx.quadraticCurveTo(cx, cy + 15.8, cx + 18.2, cy + 1.2);
+    ctx.moveTo(cx - 19.8, cy + 1.2);
+    ctx.quadraticCurveTo(cx, cy + 17.1, cx + 19.8, cy + 1.2);
     ctx.strokeStyle = "rgba(43,27,20,0.34)";
     ctx.lineWidth = 1.35;
     ctx.stroke();
     // 目頭の小さな涙丘
-    ell(cx - side * 17.4, cy - 0.6, 1.7, 1.25);
+    ell(cx - side * 18.9, cy - 0.6, 1.8, 1.35);
     ctx.fillStyle = "rgba(139,82,76,0.72)";
     ctx.fill();
   }
 }
+var _edgeNoiseMap = null;
 function breedTexture(breedIdx) {
   if (_breedTexCache.has(breedIdx)) return _breedTexCache.get(breedIdx);
   const coat = BREEDS[breedIdx] ?? BREEDS[0];
@@ -8484,6 +8488,14 @@ function breedTexture(breedIdx) {
           + vnoise(x / 0.62 + 90, y / 3.4) * 0.18 - 0.5;
   }
   const furStreak = (x, y) => _furStreakMap[y * 512 + x];
+  if (!_edgeNoiseMap) {
+    _edgeNoiseMap = new Float32Array(512 * 512);
+    for (let y = 0; y < 512; y++)
+      for (let x = 0; x < 512; x++)
+        _edgeNoiseMap[y * 512 + x] =
+          (vnoise(x / 21, y / 21) - 0.5) * 0.035
+          + (vnoise(x / 6.5 + 80, y / 6.5) - 0.5) * 0.012;
+  }
   // 毛・縞・腹を品種色へ写す。元の頬チーク・白い口元・記号的な
   // ひげ跡は顔領域で毛色へ戻し、実在の顔は後段で描き直す。
   // 模様の塗り分け（UV座標で部位が決まる: 上半分が頭〜胴で顔の中心が
@@ -8539,8 +8551,7 @@ function breedTexture(breedIdx) {
       let r = Math.min(255, (stripe[0] + (body[0] - stripe[0]) * tt) * sh);
       let g = Math.min(255, (stripe[1] + (body[1] - stripe[1]) * tt) * sh);
       let b = Math.min(255, (stripe[2] + (body[2] - stripe[2]) * tt) * sh);
-      const edgeNoise = (vnoise(x / 21, y / 21) - 0.5) * 0.035
-        + (vnoise(x / 6.5 + 80, y / 6.5) - 0.5) * 0.012;
+      const edgeNoise = _edgeNoiseMap[i];
       const inEllipseN = (u, v, cu, cv2, ru, rv) =>
         ((u - cu) / (ru + edgeNoise)) ** 2 +
         ((v - cv2) / (rv + edgeNoise * 0.7)) ** 2 < 1;
@@ -8598,7 +8609,7 @@ function breedTexture(breedIdx) {
     // 下毛(短く密)+差し毛(長く疎、毛先が明るい)の2層で毛束感を作る。
     // 向きは部位で変える: 顔は中心から外へ、胴は下へ、尻尾は斜めへ
     for (let pass = 0; pass < 2; pass++) {
-      const count = SOFTWARE_GL ? (pass === 0 ? 7000 : 2600) : (pass === 0 ? 24000 : 9000);
+      const count = SOFTWARE_GL ? (pass === 0 ? 8500 : 3200) : (pass === 0 ? 24000 : 9000);
       for (let i = 0; i < count; i++) {
         const x = frnd() * 1024, y = frnd() * 1024;
         const faceD = ((x - 512) / 190) ** 2 + ((y - 210) / 150) ** 2;
@@ -8612,7 +8623,7 @@ function breedTexture(breedIdx) {
         const sway = (frnd() - 0.5) * 6;
         const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
         const dark = frnd() < 0.52;
-        const baseA = pass === 0 ? 0.06 + frnd() * 0.11 : 0.08 + frnd() * 0.14;
+        const baseA = pass === 0 ? 0.085 + frnd() * 0.13 : 0.11 + frnd() * 0.16;
         bctx.strokeStyle = dark
           ? `rgba(${stripe[0]},${stripe[1]},${stripe[2]},${baseA * aMul})`
           : `rgba(${cream[0] | 0},${cream[1] | 0},${cream[2] | 0},${(baseA + 0.018) * aMul})`;
@@ -8623,7 +8634,7 @@ function breedTexture(breedIdx) {
           y + Math.sin(ang) * len * 0.55 + Math.cos(ang) * sway * 0.4, ex, ey);
         bctx.stroke();
         if (pass === 1 && !dark) { // 明るい毛先
-          bctx.strokeStyle = `rgba(255,248,232,${0.13 * aMul})`;
+          bctx.strokeStyle = `rgba(255,248,232,${0.17 * aMul})`;
           bctx.lineWidth = 1.1;
           bctx.beginPath();
           bctx.moveTo(x + (ex - x) * 0.62, y + (ey - y) * 0.62);
@@ -8653,8 +8664,9 @@ var _furAlphaTex = null;
 function furAlphaTexture() {
   if (_furAlphaTex) return _furAlphaTex;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 1024;
+  cv.width = cv.height = SOFTWARE_GL ? 512 : 1024;
   const ctx = cv.getContext("2d");
+  ctx.scale(cv.width / 1024, cv.height / 1024);
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, 1024, 1024);
   let seed = 987654;
@@ -8671,7 +8683,8 @@ function furAlphaTexture() {
     if (y > 756) return 138;                  // 脚
     return 218;                               // 胴・頭の後ろ
   };
-  for (let i = 0; i < 98000; i++) {
+  const strandCount = SOFTWARE_GL ? 24000 : 98000;
+  for (let i = 0; i < strandCount; i++) {
     const x = rnd() * 1024, y = rnd() * 1024;
     const mx = regionMax(x, y);
     if (!mx) continue;
@@ -8710,14 +8723,16 @@ var _furDetailTex = null;
 function furDetailTexture() {
   if (_furDetailTex) return _furDetailTex;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 1024;
+  cv.width = cv.height = SOFTWARE_GL ? 512 : 1024;
   const ctx = cv.getContext("2d");
+  ctx.scale(cv.width / 1024, cv.height / 1024);
   ctx.fillStyle = "#c8c8c8";
   ctx.fillRect(0, 0, 1024, 1024);
   let seed = 24680;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   ctx.lineCap = "round";
-  for (let i = 0; i < 62000; i++) {
+  const detailCount = SOFTWARE_GL ? 16000 : 62000;
+  for (let i = 0; i < detailCount; i++) {
     const x = rnd() * 1024, y = rnd() * 1024;
     const faceD = ((x - 512) / 190) ** 2 + ((y - 210) / 150) ** 2;
     const aMul = faceD < 0.62 ? 0.16 : faceD < 1 ? 0.5 : 1;
@@ -8929,7 +8944,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   wrap.add(model);
   bodyG.add(wrap);
   const breedTex = breedTexture(breedIdx);
-  const furDetail = SOFTWARE_GL ? fabricTexture() : furDetailTexture();
+  const furDetail = furDetailTexture();
   // 毛皮のPBR材質: アルベド＋粗さ/凹凸＋シーン（毛の逆光）＋SSS。
   // トゥーン段差と漫画風輪郭線は使わない。
   const catMatParams = {
@@ -8941,34 +8956,33 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     metalness: 0,
     envMapIntensity: 0.58
   };
-  const mat = addSubsurface(SOFTWARE_GL
-    ? new THREE.MeshStandardMaterial(catMatParams)
-    : new THREE.MeshPhysicalMaterial({
-        ...catMatParams,
-        specularIntensity: 0.32,
-        sheen: 0.85,
-        sheenRoughness: 0.58,
-        sheenColor: new THREE.Color(coat.furPale ?? coat.belly ?? 0xf3dfc2)
-      }), 0.34);
+  const mat = addSubsurface(new THREE.MeshPhysicalMaterial({
+    ...catMatParams,
+    specularIntensity: 0.32,
+    sheen: 0.85,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(coat.furPale ?? coat.belly ?? 0xf3dfc2)
+  }), 0.34);
   const detailCat = isLocal || detail;
-  const furTex = SOFTWARE_GL ? null : furAlphaTexture();
+  const furTex = furAlphaTexture();
   const furLen = coat.fur ?? 0.8;
-  const shellLayers = SOFTWARE_GL ? []
-    : detailCat
-      ? [0.16, 0.3, 0.43, 0.55, 0.66, 0.76, 0.85].map((t, li) => ({
-          w: (0.0016 + t * 0.0095) * (0.62 + furLen * 0.48),
-          cut: 0.16 + t * 0.58,
-          droop: (0.0005 + t * t * 0.006) * (0.7 + furLen * 0.42),
-          tip: 0.94 + t * 0.2,
-          root: 1 - t * 0.1
-        }))
-      : [0.28, 0.58, 0.84].map((t) => ({
-          w: (0.0024 + t * 0.008) * (0.62 + furLen * 0.48),
-          cut: 0.24 + t * 0.52,
-          droop: (0.0008 + t * t * 0.0048) * (0.7 + furLen * 0.42),
-          tip: 0.96 + t * 0.17,
-          root: 1 - t * 0.08
-        }));
+  // ソフトウェアGLでも毛シェル自体は残し、層数だけを性能段階にする。
+  const shellTs = detailCat
+    ? (SOFTWARE_GL ? [0.42, 0.85] : [0.16, 0.3, 0.43, 0.55, 0.66, 0.76, 0.85])
+    : (SOFTWARE_GL ? [0.84] : [0.28, 0.58, 0.84]);
+  const shellLayers = shellTs.map((t) => detailCat ? {
+    w: (0.0016 + t * 0.0095) * (0.62 + furLen * 0.48),
+    cut: 0.16 + t * 0.58,
+    droop: (0.0005 + t * t * 0.006) * (0.7 + furLen * 0.42),
+    tip: 0.94 + t * 0.2,
+    root: 1 - t * 0.1
+  } : {
+    w: (0.0024 + t * 0.008) * (0.62 + furLen * 0.48),
+    cut: 0.24 + t * 0.52,
+    droop: (0.0008 + t * t * 0.0048) * (0.7 + furLen * 0.42),
+    tip: 0.96 + t * 0.17,
+    root: 1 - t * 0.08
+  });
   const skinMeshes = [];
   model.traverse((o) => {
     if (!o.isMesh) return;
@@ -8981,27 +8995,29 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     if (o.name.includes("LOD1")) o.visible = !detailCat;
     if (o.visible && o.isSkinnedMesh) {
       o.userData.origGeo = o.geometry;
-      if (!SOFTWARE_GL)
-        o.geometry = detailCat ? loopSubdivide(o.geometry)
-          : smoothCatGeometry(o.geometry);
+      o.geometry = detailCat ? loopSubdivide(o.geometry)
+        : smoothCatGeometry(o.geometry);
       skinMeshes.push(o);
     }
   });
   // ファーシェルは同じ骨格を共有する複製メッシュで重ねる。
   // alphaToCoverageで毛束の縁のギザつきをMSAAへ逃がす。
   for (const src of skinMeshes) {
-    for (const layer of shellLayers) {
-      const shellMat = addSubsurface(new THREE.MeshPhysicalMaterial({
+    shellLayers.forEach((layer, layerIndex) => {
+      const shellParams = {
         map: breedTex,
         alphaMap: furTex,
         alphaTest: layer.cut,
         alphaToCoverage: true,
         roughness: 0.94,
-        roughnessMap: furDetail,
-        bumpMap: furDetail,
+        roughnessMap: SOFTWARE_GL ? null : furDetail,
+        bumpMap: SOFTWARE_GL ? null : furDetail,
         bumpScale: 0.12,
         metalness: 0,
-        envMapIntensity: 0.5,
+        envMapIntensity: 0.5
+      };
+      const shellMat = addSubsurface(new THREE.MeshPhysicalMaterial({
+        ...shellParams,
         specularIntensity: 0.22,
         sheen: 0.95,
         sheenRoughness: 0.5,
@@ -9012,12 +9028,14 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
       const shell = new THREE.SkinnedMesh(src.userData.origGeo ?? src.geometry,
         offsetShellMaterial(shellMat, layer.w, layer.droop));
       shell.bind(src.skeleton, src.bindMatrix);
+      shell.userData.layerIndex = layerIndex;
+      shell.userData.layerCount = shellLayers.length;
       shell.frustumCulled = false;
       shell.castShadow = false;
       shell.receiveShadow = false;
       src.parent.add(shell);
       (g.userData.furShells ??= []).push(shell);
-    }
+    });
   }
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
@@ -9085,7 +9103,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   // ひげ: 頭ボーンへスキニングした細いチューブ12本を1ドローで描く。
   // テクスチャ上の線ではなく、横顔でも立体として残る。
   let whiskers = null;
-  if (!SOFTWARE_GL && skinMeshes.length && bones.Head) {
+  if (skinMeshes.length && bones.Head) {
     const src = skinMeshes[0];
     const headIdx = src.skeleton.bones.indexOf(bones.Head);
     if (headIdx >= 0) {
@@ -11047,10 +11065,10 @@ class CatSurvivalGame {
     this.cb = cb;
     this.renderer = new THREE.WebGLRenderer({
       antialias: !SOFTWARE_GL, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(SOFTWARE_GL ? 0.75 :
+    this.renderer.setPixelRatio(SOFTWARE_GL ? 0.62 :
       Math.min(window.devicePixelRatio, 1.35));
-    if (SOFTWARE_GL) this.qualityLevel = 3;
-    this.renderer.shadowMap.enabled = !SOFTWARE_GL;
+    if (SOFTWARE_GL) this.qualityLevel = 2;
+    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.shadowFrame = 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -11232,7 +11250,8 @@ class CatSurvivalGame {
     }
     this.sun = new THREE.DirectionalLight(0xffe3bd, 3.15);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(SOFTWARE_GL ? 512 : 2048,
+      SOFTWARE_GL ? 512 : 2048);
     this.sun.shadow.camera.left = -13.5;
     this.sun.shadow.camera.right = 13.5;
     this.sun.shadow.camera.top = 13.5;
@@ -11241,7 +11260,7 @@ class CatSurvivalGame {
     this.sun.shadow.camera.far = 90;
     this.sun.shadow.bias = -0.00022;
     this.sun.shadow.normalBias = 0.025;
-    this.sun.shadow.radius = 8;
+    this.sun.shadow.radius = SOFTWARE_GL ? 5 : 8;
     if ("intensity" in this.sun.shadow) this.sun.shadow.intensity = 1;
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(new THREE.HemisphereLight(0xcfe6f5, 0x9a8a76, 0.34));
@@ -11276,18 +11295,18 @@ class CatSurvivalGame {
     for (let layer = 0; layer < LAYERS; layer++) {
       const count = this.tilesPerLayerList[layer];
       const mesh = new THREE.InstancedMesh(tileGeo,
-        addSubsurface(new THREE.MeshStandardMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xffffff, roughness: 0.92, metalness: 0,
           envMapIntensity: 0.42,
-          map: fabricTexture(), bumpMap: fabricTexture(), bumpScale: 0.08 }), 0.05), count);
+          map: fabricTexture(), bumpMap: fabricTexture(), bumpScale: 0.08 }), count);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       const top = new THREE.InstancedMesh(tileTopGeo,
-        addSubsurface(new THREE.MeshStandardMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xffffff, roughness: 0.86, metalness: 0,
           envMapIntensity: 0.48,
-          map: this.tileTexture(), bumpMap: this.tileTexture(), bumpScale: 0.05 }), 0.06), count);
+          map: this.tileTexture(), bumpMap: this.tileTexture(), bumpScale: 0.05 }), count);
       top.castShadow = false;
       top.receiveShadow = true;
       top.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -11509,6 +11528,7 @@ class CatSurvivalGame {
     this.resetTiles();
     this.fish = this.buildDecor();
     this.spawnCats(false); // モデル到着後に refreshModels でフル造作へ
+    this.applyQuality();
     this.resize(container.clientWidth || 390, container.clientHeight || 700);
     this.last = performance.now();
     const loop = (now) => {
@@ -12027,11 +12047,13 @@ class CatSurvivalGame {
       const drnd = () => (dseed = (dseed * 16807) % 2147483647) / 2147483647;
       const dummy = new THREE.Object3D();
       const puffGeo = cachedGeo("cloudPuff", () => new THREE.SphereGeometry(1, 14, 10));
+      const puffCount = SOFTWARE_GL ? 30 : 90;
       const puffs = new THREE.InstancedMesh(puffGeo,
         addSubsurface(new THREE.MeshStandardMaterial({ color: 0xffffff,
-          roughness: 1, metalness: 0, envMapIntensity: 0.35 }), 0.18), 90);
+          roughness: 1, metalness: 0, envMapIntensity: 0.35 }), 0.18), puffCount);
+      puffs.userData.fullCount = puffCount;
       const puffCols = [0xffffff, 0xffe9f2, 0xe6f2ff, 0xfff3e0];
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < puffCount; i++) {
         const ang = drnd() * Math.PI * 2;
         const rad = 30 + drnd() * 58;
         dummy.position.set(Math.cos(ang) * rad, -57 - drnd() * 12,
@@ -12045,11 +12067,13 @@ class CatSurvivalGame {
       puffs.frustumCulled = false;
       const petalGeo = cachedGeo("petalInst",
         () => new THREE.OctahedronGeometry(1, 0));
+      const petalCount = SOFTWARE_GL ? 80 : 260;
       const petals = new THREE.InstancedMesh(petalGeo,
         addSubsurface(new THREE.MeshStandardMaterial({ color: 0xffffff,
-          roughness: 0.72, metalness: 0, envMapIntensity: 0.5 }), 0.2), 260);
+          roughness: 0.72, metalness: 0, envMapIntensity: 0.5 }), 0.2), petalCount);
+      petals.userData.fullCount = petalCount;
       const petalCols = [0xffb3cd, 0xffd6e7, 0xfff3b0, 0xb8ecd9, 0xffffff, 0xffc93c];
-      for (let i = 0; i < 260; i++) {
+      for (let i = 0; i < petalCount; i++) {
         const ang = drnd() * Math.PI * 2;
         const rad = 25 + drnd() * 26;
         dummy.position.set(Math.cos(ang) * rad, 4 - drnd() * 58,
@@ -12064,14 +12088,16 @@ class CatSurvivalGame {
       petals.frustumCulled = false;
       this.decorInst = new THREE.Group();
       this.decorInst.add(puffs, petals);
+      this.decorPuffs = puffs;
       this.decorPetals = petals;
       this.scene.add(this.decorInst);
     }
-    // インスタンシングの草: 各層の縁に沿って約1,800本を4ドローで生やす。
+    // インスタンシングの草: 各層の縁に沿って4ドローで生やす。
     // 風で揺れる頂点シェーダーつき。タイル面には置かず、落下視界を塞がない。
-    if (!SOFTWARE_GL) {
+    // ソフトウェアGLでは分割数と本数だけを落とし、草そのものは残す。
+    {
       const bladePos = [], bladeNor = [], bladeCol = [], bladeIdx = [];
-      const bladeSegs = 4;
+      const bladeSegs = SOFTWARE_GL ? 2 : 4;
       for (let si = 0; si <= bladeSegs; si++) {
         const t = si / bladeSegs;
         const w = 0.035 * (1 - t * 0.86);
@@ -12118,8 +12144,9 @@ class CatSurvivalGame {
       for (let layer = 0; layer < LAYERS; layer++) {
         const outer = this.game.tiles.filter((tile) =>
           tile.layer === layer && hexNorm(tile.q, tile.r) >= LAYER_RADII[layer] - 1);
-        const count = 460;
+        const count = SOFTWARE_GL ? 100 : 460;
         const grass = new THREE.InstancedMesh(bladeGeo, this.grassMat, count);
+        grass.userData.fullCount = count;
         for (let i = 0; i < count; i++) {
           const tile = outer[(grnd() * outer.length) | 0];
           const c = tileCenter(tile.q, tile.r);
@@ -12581,7 +12608,7 @@ class CatSurvivalGame {
       const blobMat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false,
         uniforms: { uMap: { value: glowTexture() },
-          uColor: { value: new THREE.Color(0x241c28) } },
+          uColor: { value: new THREE.Color(0x1d1620) } },
         vertexShader: `
           attribute float aAlpha;
           varying vec2 vUv;
@@ -12598,7 +12625,10 @@ class CatSurvivalGame {
           varying vec2 vUv;
           varying float vAlpha;
           void main() {
-            float a = texture2D(uMap, vUv).a * vAlpha;
+            float d = length((vUv - vec2(0.5)) * vec2(2.0));
+            float core = 1.0 - smoothstep(0.18, 0.72, d);
+            float edge = texture2D(uMap, vUv).a;
+            float a = max(core * 0.82, edge * 0.72) * vAlpha;
             if (a < 0.003) discard;
             gl_FragColor = vec4(uColor, a);
             #include <tonemapping_fragment>
@@ -12607,7 +12637,7 @@ class CatSurvivalGame {
       });
       this.blobMesh = new THREE.InstancedMesh(blobGeo, blobMat, 12);
       this.blobMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.blobMesh.renderOrder = 1;
+      this.blobMesh.renderOrder = 2;
       this.blobMesh.frustumCulled = false;
       this.scene.add(this.blobMesh);
     }
@@ -12731,6 +12761,7 @@ class CatSurvivalGame {
     this.showResultSoon(600);
   }
   setupPost() {
+    // ポストの有無は性能段階。ソフトウェアGLではACES＋ビネットで色調を保つ。
     if (SOFTWARE_GL || !THREE.EffectComposer || !THREE.RenderPass ||
         !THREE.ShaderPass || !THREE.OutputPass) return;
     try {
@@ -12858,7 +12889,7 @@ class CatSurvivalGame {
     }
   }
   renderScene(focus, now) {
-    if (!this.composer || this.qualityLevel >= 3) {
+    if (!this.composer) {
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -12869,8 +12900,8 @@ class CatSurvivalGame {
       const u = this.dofPass.uniforms;
       u.uFocus.value = this.focusDistance;
       u.uFocalRange.value = this.game.phase === "title" ? 20 : 12.5;
-      u.uMaxBlur.value = this.qualityLevel === 0 ? 7.5
-        : this.qualityLevel === 1 ? 5 : 0;
+      // ソフトウェアGLは深度プリパスを省き、カラーグレーディングだけ残す。
+      u.uMaxBlur.value = [7.5, 5, SOFTWARE_GL ? 0 : 3.6, 0][this.qualityLevel] ?? 0;
       if (u.uMaxBlur.value > 0 && this.depthTarget && this.depthMaterial) {
         const hidden = [];
         this.scene.traverse((o) => {
@@ -12898,13 +12929,19 @@ class CatSurvivalGame {
     }
     if (this.gradePass) {
       this.gradePass.uniforms.uTime.value = now * 0.001;
-      this.gradePass.uniforms.uGrain.value = this.reducedMotion ? 0.004 : 0.011;
+      this.gradePass.uniforms.uGrain.value = this.reducedMotion ? 0.003
+        : SOFTWARE_GL ? 0.007 : 0.011;
     }
     this.composer.render();
   }
   resize(w, h) {
     if (w <= 0 || h <= 0)
       return;
+    if (SOFTWARE_GL) {
+      const desired = [0.62, 0.62, 0.62, 0.52][this.qualityLevel] ?? 0.62;
+      const areaCap = Math.sqrt(165000 / Math.max(1, w * h));
+      this.renderer.setPixelRatio(Math.min(desired, areaCap));
+    }
     this.aspect = w / h;
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
@@ -12915,13 +12952,47 @@ class CatSurvivalGame {
     }
     if (this.depthTarget) {
       const pr = this.renderer.getPixelRatio();
-      this.depthTarget.setSize(Math.max(2, Math.round(w * pr * 0.5)),
-        Math.max(2, Math.round(h * pr * 0.5)));
+      const depthScale = SOFTWARE_GL ? 0.35 : 0.5;
+      this.depthTarget.setSize(Math.max(2, Math.round(w * pr * depthScale)),
+        Math.max(2, Math.round(h * pr * depthScale)));
     }
     if (this.dofPass) {
       const pr = this.renderer.getPixelRatio();
       this.dofPass.uniforms.uResolution.value.set(w * pr, h * pr);
     }
+  }
+  applyQuality() {
+    const level = Math.max(0, Math.min(3, this.qualityLevel));
+    this.qualityLevel = level;
+    const pixelRatio = SOFTWARE_GL
+      ? [0.62, 0.62, 0.62, 0.52][level]
+      : Math.min(window.devicePixelRatio || 1, [1.35, 1.2, 1.05, 0.9][level]);
+    this.renderer.setPixelRatio(pixelRatio);
+    const shadowSize = SOFTWARE_GL
+      ? [512, 512, 512, 384][level]
+      : [2048, 1536, 1024, 512][level];
+    if (this.sun && this.sun.shadow.mapSize.x !== shadowSize) {
+      this.sun.shadow.mapSize.set(shadowSize, shadowSize);
+      if (this.sun.shadow.map) {
+        this.sun.shadow.map.dispose();
+        this.sun.shadow.map = null;
+      }
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (this.sun) this.sun.castShadow = true;
+    const decorScale = [1, 0.78, 0.55, 0.34][level];
+    for (const mesh of [this.decorPuffs, this.decorPetals]) {
+      if (mesh?.userData.fullCount)
+        mesh.count = Math.max(1, Math.round(mesh.userData.fullCount * decorScale));
+    }
+    const grassScale = [1, 0.78, 0.55, 0.34][level];
+    for (const grass of this.grassMeshes) {
+      if (grass?.userData.fullCount)
+        grass.count = Math.max(1, Math.round(grass.userData.fullCount * grassScale));
+    }
+    const w = this.renderer.domElement.clientWidth;
+    const h = this.renderer.domElement.clientHeight;
+    if (w > 0 && h > 0) this.resize(w, h);
   }
   dispose() {
     this.disposed = true;
@@ -13511,7 +13582,7 @@ class CatSurvivalGame {
     const rawDt = (nowRaw - this.last) / 1000;
     const frameDt = Math.min(0.1, rawDt);
     this.last = nowRaw;
-    // 適応品質: 重ければピクセル比→影の順に落とす
+    // 適応品質: 解像度・影解像度・本数・シェル層数・ポスト強度だけを落とす
     this.frameAcc += Math.min(rawDt, 0.25);
     this.frameCount++;
     this.qualityT += frameDt;
@@ -13521,27 +13592,13 @@ class CatSurvivalGame {
       this.qualityT = 0;
       this.frameAcc = 0;
       this.frameCount = 0;
-      // 60fps維持を優先: DPR→影の順に落とし、余裕が戻れば1段だけ戻す
+      const minQuality = SOFTWARE_GL ? 2 : 0;
       if (avgFps < 48 && this.qualityLevel < 3) {
         this.qualityLevel++;
-        if (this.qualityLevel === 0)
-          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
-        else if (this.qualityLevel === 1)
-          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.2));
-        else if (this.qualityLevel === 2)
-          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.05));
-        else {
-          this.renderer.setPixelRatio(1);
-          this.sun.castShadow = false;
-        }
-        this.resize(this.renderer.domElement.clientWidth || 390,
-          this.renderer.domElement.clientHeight || 700);
-      } else if (avgFps > 57 && this.qualityLevel > -1 && this.qualityLevel < 3) {
+        this.applyQuality();
+      } else if (avgFps > 57 && this.qualityLevel > minQuality) {
         this.qualityLevel--;
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,
-          [1.35, 1.35, 1.2, 1.05][this.qualityLevel + 1]));
-        this.resize(this.renderer.domElement.clientWidth || 390,
-          this.renderer.domElement.clientHeight || 700);
+        this.applyQuality();
       }
     }
     // ヒットストップ中はアニメーション時刻を凍結する（カメラの揺れだけ続ける）
@@ -13808,18 +13865,21 @@ class CatSurvivalGame {
     }
     for (const m of this.catMeshes) {
       if (m.userData.furShells)
-        m.userData.furShells.forEach((sh, si) => {
+        m.userData.furShells.forEach((sh) => {
+          const li = sh.userData.layerIndex ?? 0;
+          const last = (sh.userData.layerCount ?? 1) - 1;
           sh.visible = this.qualityLevel < 2
-            || (this.qualityLevel === 2 && si % 2 === 0);
+            || (this.qualityLevel === 2 && (li % 2 === 0 || li === last))
+            || (this.qualityLevel >= 3 && li === last);
         });
       if (m.userData.whiskers)
-        m.userData.whiskers.visible = this.qualityLevel < 3;
+        m.userData.whiskers.visible = true;
     }
     if (this.decorInst) {
       this.decorInst.rotation.y = now * 0.000008;
       if (this.decorPetals)
         this.decorPetals.position.y = Math.sin(now * 0.00045) * 0.55;
-      this.decorInst.visible = this.qualityLevel < 2;
+      this.decorInst.visible = true;
     }
     if (this.grassMat?.userData.shader)
       this.grassMat.userData.shader.uniforms.uGrassTime.value = now * 0.001;
@@ -14289,14 +14349,14 @@ class CatSurvivalGame {
           this.dummy.scale.setScalar(0.0001);
         } else {
           const hgt = Math.max(0, cat.y - groundY);
-          const sc = THREE.MathUtils.clamp(1.34 - hgt * 0.045, 0.42, 1.34);
+          const sc = THREE.MathUtils.clamp(1.22 - hgt * 0.04, 0.4, 1.22);
           const breedScale = cat.breed === 8 ? 1.16 : cat.breed === 10 ? 1.12 : 1;
           this.dummy.position.set(
             cat.x - Math.min(0.42, hgt * 0.035), groundY + 0.07,
             cat.z - Math.min(0.24, hgt * 0.02));
-          this.dummy.scale.set(sc * 1.34 * breedScale,
-            sc * 0.94 * breedScale, 1);
-          alphaAttr.setX(i, THREE.MathUtils.clamp(0.8 - hgt * 0.03, 0.16, 0.8));
+          this.dummy.scale.set(sc * 1.28 * breedScale,
+            sc * 0.9 * breedScale, 1);
+          alphaAttr.setX(i, THREE.MathUtils.clamp(0.94 - hgt * 0.035, 0.18, 0.94));
         }
         this.dummy.rotation.set(-Math.PI / 2, 0, 0);
         this.dummy.updateMatrix();
@@ -14472,8 +14532,7 @@ class CatSurvivalGame {
       }
       this.tileMeshes[layer].castShadow = false;
       if (this.grassMeshes[layer])
-        this.grassMeshes[layer].visible = layerVisible && !above
-          && this.qualityLevel < 2;
+        this.grassMeshes[layer].visible = layerVisible && !above;
       const near = layer === focus.layer;
       const wantBase = near ? this.tileGeoNear : this.tileGeoFar;
       const wantTop = near ? this.tileTopGeoNear : this.tileTopGeoFar;
@@ -14519,9 +14578,10 @@ class CatSurvivalGame {
       phase: game.phase
     });
     this.shadowFrame++;
+    const shadowEvery = this.qualityLevel >= 3 ? 4
+      : SOFTWARE_GL ? 3 : game.phase === "title" ? 2 : 1;
     this.renderer.shadowMap.needsUpdate =
-      this.shadowFrame <= 3 || game.phase !== "title"
-      || this.shadowFrame % 2 === 0;
+      this.shadowFrame <= 3 || this.shadowFrame % shadowEvery === 0;
     this.renderScene(focus, now);
     if (!this._stageReady) { // 初回フレームが描けたらふわっと出す
       this._stageReady = true;
@@ -15273,7 +15333,7 @@ function breedFaceSVG(i) {
     + `<ellipse cx="32" cy="47" rx="9.2" ry="6" fill="${f.muzzle}" opacity="0.72"/>`
     + eye(21) + eye(43)
     + `<path d="M28.6 43.4 Q32 45.4 35.4 43.4 Q34.8 40.6 32 40.2 Q29.2 40.6 28.6 43.4 Z" fill="${nose}"/>`
-    + `<path d="M32 45 v1.5 M32 46.5 q-3.2 2 -6 0.2 M32 46.5 q3.2 2 6 0.2" fill="none" stroke="#4a322a" stroke-width="1.15" stroke-linecap="round"/>`
+    + `<path d="M32 45 v1.2 M32 46.2 q-3 .9 -5.6 -.3 M32 46.2 q3 .9 5.6 -.3" fill="none" stroke="#4a322a" stroke-width="1.05" stroke-linecap="round"/>`
     + whisker
     + "</svg>";
 }
@@ -15423,7 +15483,8 @@ function initPreview() {
   if (previewRenderer) return;
   try {
   previewRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  previewRenderer.setPixelRatio(SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio, 1.6));
+  previewRenderer.setPixelRatio(SOFTWARE_GL ? 0.85 :
+    Math.min(window.devicePixelRatio, 1.6));
   previewRenderer.setSize(230, 190);
   previewRenderer.domElement.style.width = "100%";
   previewRenderer.domElement.style.height = "100%";
@@ -15439,19 +15500,20 @@ function initPreview() {
   previewCamera.position.set(0.62, 0.98, 3.45);
   previewCamera.lookAt(0, 0.8, 0);
   applyEnvironment(previewScene, previewRenderer, 0.72);
-  previewRenderer.shadowMap.enabled = !SOFTWARE_GL;
+  previewRenderer.shadowMap.enabled = true;
   previewRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
   previewScene.add(new THREE.HemisphereLight(0xd6ecff, 0x9a8a76, 0.34));
   const sun = new THREE.DirectionalLight(0xffe3bd, 3.0);
   sun.position.set(3, 5, 4);
-  sun.castShadow = !SOFTWARE_GL;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(SOFTWARE_GL ? 384 : 1024,
+    SOFTWARE_GL ? 384 : 1024);
   sun.shadow.camera.left = -2.2; sun.shadow.camera.right = 2.2;
   sun.shadow.camera.top = 2.6; sun.shadow.camera.bottom = -1;
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 14;
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.02;
-  sun.shadow.radius = 7;
+  sun.shadow.radius = SOFTWARE_GL ? 5 : 7;
   previewScene.add(sun, sun.target);
   const fillP = new THREE.DirectionalLight(0xd6ecff, 0.26);
   fillP.position.set(-4, 1.5, 3);
@@ -15467,10 +15529,11 @@ function initPreview() {
   disc.receiveShadow = true;
   const shadowDisc = new THREE.Mesh(
     new THREE.CircleGeometry(0.62, 28),
-    new THREE.MeshBasicMaterial({ color: 0x6b2a4a, map: glowTexture(),
-      transparent: true, opacity: 0.46, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: 0x402334, map: glowTexture(),
+      transparent: true, opacity: 0.58, depthWrite: false }));
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.045;
+  shadowDisc.position.set(0.05, 0.045, 0.04);
+  shadowDisc.scale.set(1.14, 0.82, 1);
   previewScene.add(disc, shadowDisc);
   // 背景の埃と光の粒（被写界深度のボケとして小さく置く）
   for (let k = 0; k < 9; k++) {
@@ -15488,7 +15551,8 @@ function initPreview() {
     previewRenderer = null;
   }
   if (previewScene) setPreviewBreed(selectedBreed);
-  if (cat3dTemplate) setTimeout(renderBreedIcons, 1400);
+  if (cat3dTemplate)
+    setTimeout(renderBreedIcons, SOFTWARE_GL ? 1800 : 1400);
 }
 function setPreviewBreed(i) {
   if (!previewScene) return;
@@ -15616,7 +15680,7 @@ let iconRendering = false;
 // 1種ずつ空き時間に描き、終わるまではSVGアイコンのまま
 let breedIconsDone = false;
 function renderBreedIcons() {
-  if (SOFTWARE_GL || breedIconsDone || !previewRenderer || !cat3dTemplate) return;
+  if (breedIconsDone || !previewRenderer || !cat3dTemplate) return;
   breedIconsDone = true;
   const iconScene = new THREE.Scene();
   applyEnvironment(iconScene, previewRenderer, 0.72);
@@ -15634,7 +15698,11 @@ function renderBreedIcons() {
   iconCam.position.set(0.18, 1.18, 2.5);
   iconCam.lookAt(0, 1.1, 0);
   let next = 0;
-  const idle = (fn) => window.setTimeout(fn, 60);
+  const idle = (fn) => SOFTWARE_GL
+    ? window.setTimeout(fn, 220)
+    : window.requestIdleCallback
+      ? window.requestIdleCallback(fn, { timeout: 500 })
+      : window.setTimeout(fn, 60);
   const step = () => {
     if (next >= BREEDS.length) return;
     const i = next++;
@@ -15647,13 +15715,14 @@ function renderBreedIcons() {
         applyCatFace(u, 8000, 3, "title", null);
       }
       const ih = u.spriteH || 1.78;
-      iconCam.position.set(0.18, ih * 0.57, 3.05);
-      iconCam.lookAt(0, ih * 0.6, 0);
+      iconCam.position.set(0.16, ih * 0.62, 2.55);
+      iconCam.lookAt(0, ih * 0.63, 0);
       iconScene.add(cat);
       iconRendering = true;
       const pr = previewRenderer.getPixelRatio();
+      const iconSize = SOFTWARE_GL ? 128 : 192;
       previewRenderer.setPixelRatio(1);
-      previewRenderer.setSize(192, 192, false);
+      previewRenderer.setSize(iconSize, iconSize, false);
       previewRenderer.render(iconScene, iconCam);
       const url = previewRenderer.domElement.toDataURL("image/png");
       previewRenderer.setPixelRatio(pr);
@@ -15677,7 +15746,8 @@ setTimeout(initPreview, 180);
 onModelsReady = () => {
   game.refreshModels();
   setPreviewBreed(selectedBreed);
-  if (cat3dTemplate) setTimeout(renderBreedIcons, 1400);
+  if (cat3dTemplate)
+    setTimeout(renderBreedIcons, SOFTWARE_GL ? 1800 : 1400);
   const pill = $("loading-pill");
   $("loading-text").textContent = cat3dTemplate
     ? "3D猫の準備ができたよ" : "猫の絵で遊べます";
@@ -15687,9 +15757,11 @@ onModelsReady = () => {
   // 引っかかりをなくす
   if (cat3dTemplate) {
     let nextBreed = 0;
-    const idle = window.requestIdleCallback
-      ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
-      : (fn) => window.setTimeout(fn, 120);
+    const idle = SOFTWARE_GL
+      ? (fn) => window.setTimeout(fn, 520)
+      : window.requestIdleCallback
+        ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
+        : (fn) => window.setTimeout(fn, 120);
     const genNext = () => {
       while (nextBreed < BREEDS.length && _breedTexCache.has(nextBreed))
         nextBreed++;
