@@ -7829,7 +7829,7 @@ function makeMarker() {
   const g = new THREE.Group();
   const cone = new THREE.Mesh(
     new THREE.ConeGeometry(0.42, 0.72, 4),
-    new THREE.MeshBasicMaterial({ color: 0xffb81f, depthTest: false, transparent: true, opacity: 0.98 }));
+    new THREE.MeshBasicMaterial({ color: 0xffb81f, depthTest: false, transparent: true, opacity: 0.958 }));
   cone.rotation.z = Math.PI;
   cone.rotation.y = Math.PI / 4;
   cone.renderOrder = 12;
@@ -8194,8 +8194,8 @@ function catTexClass(srcImg) {
     // 旧い縦長目の跡は毛色に戻す。目は実在の猫のアーモンド形として
     // breedTexture側で描き直す（品種の模様判定もそのまま効く）
     const px = i % 512, py = (i / 512) | 0;
-    const eyeCx = px < 256 ? 217.5 : 294.5;
-    if (((px - eyeCx) / 20.5) ** 2 + ((py - 118.5) / 26) ** 2 < 1) {
+    const eyeCx = px < 256 ? 222 : 290;
+    if (((px - eyeCx) / 24) ** 2 + ((py - 118.5) / 27) ** 2 < 1) {
       cls[i] = 1; mixT[i] = 0.92; shade[i] = 0.99;
     }
   }
@@ -8218,7 +8218,7 @@ function paintRealFace(ctx, coat, cream, eye) {
   const body = rgb(coat.body);
   const stripe = rgb(coat.stripe ?? coat.body);
   // 胸ラフは白い塊にせず、長毛種だけ毛束の下地として薄く明るくする。
-  const ruffAmt = coat.mane ? 0.52 : 0.2;
+  const ruffAmt = coat.mane ? 0.34 : 0.12;
   ctx.save();
   ctx.translate(256, 14);
   ctx.scale(1, 0.68);
@@ -8237,11 +8237,11 @@ function paintRealFace(ctx, coat, cream, eye) {
     ctx.save();
     ctx.translate(256, 88);
     ctx.scale(1, 0.62);
-    const mg = ctx.createRadialGradient(0, 0, 5, 0, 0, 43);
+    const mg = ctx.createRadialGradient(0, 0, 4, 0, 0, 34);
     mg.addColorStop(0, css(muzzleCol, 0.5));
     mg.addColorStop(0.68, css(muzzleCol, 0.42));
     mg.addColorStop(1, css(muzzleCol, 0));
-    ctx.beginPath(); ctx.arc(0, 0, 43, 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2);
     ctx.fillStyle = mg; ctx.fill();
     ctx.restore();
   }
@@ -8249,9 +8249,9 @@ function paintRealFace(ctx, coat, cream, eye) {
   if (coat.pattern === "tabby") {
     ctx.lineCap = "round";
     for (const [mx, len, tilt, w] of [
-      [224, 34, -0.42, 4.6], [240, 40, -0.16, 5.2],
-      [256, 43, 0, 5.6], [272, 40, 0.16, 5.2], [288, 34, 0.42, 4.6]]) {
-      ctx.strokeStyle = css(mix(stripe, [35, 22, 14], 0.18), 0.5);
+      [230, 28, -0.42, 3.2], [243, 34, -0.16, 3.6],
+      [256, 36, 0, 3.9], [269, 34, 0.16, 3.6], [282, 28, 0.42, 3.2]]) {
+      ctx.strokeStyle = css(mix(stripe, [35, 22, 14], 0.18), 0.38);
       ctx.lineWidth = w;
       ctx.beginPath();
       ctx.moveTo(mx - tilt * len * 0.42, 164);
@@ -8271,9 +8271,9 @@ function paintRealFace(ctx, coat, cream, eye) {
         ctx.strokeStyle = css(stripe, 0.34 - k * 0.06);
         ctx.lineWidth = 3.4 - k * 0.5;
         ctx.beginPath();
-        ctx.moveTo(256 + side * (43 + k * 5), 132 - k * 8);
-        ctx.quadraticCurveTo(256 + side * (66 + k * 7), 126 - k * 7,
-          256 + side * (88 + k * 8), 116 - k * 6);
+        ctx.moveTo(256 + side * (50 + k * 5), 130 - k * 8);
+        ctx.quadraticCurveTo(256 + side * (70 + k * 7), 124 - k * 7,
+          256 + side * (92 + k * 8), 114 - k * 6);
         ctx.stroke();
       }
     }
@@ -8283,13 +8283,13 @@ function paintRealFace(ctx, coat, cream, eye) {
     : coat.pattern === "point" ? [74, 52, 42]
     : coat.body < 0x555555 ? [72, 48, 46] : [166, 94, 88];
   ctx.beginPath();
-  ctx.moveTo(244.5, 103.5);
-  ctx.quadraticCurveTo(256, 108.5, 267.5, 103.5);
-  ctx.quadraticCurveTo(266.5, 95.5, 259.5, 93.8);
-  ctx.quadraticCurveTo(256, 93.1, 252.5, 93.8);
-  ctx.quadraticCurveTo(245.5, 95.5, 244.5, 103.5);
+  ctx.moveTo(246.8, 102.8);
+  ctx.quadraticCurveTo(256, 107.2, 265.2, 102.8);
+  ctx.quadraticCurveTo(264.4, 96.2, 259, 94.6);
+  ctx.quadraticCurveTo(256, 94, 253, 94.6);
+  ctx.quadraticCurveTo(247.6, 96.2, 246.8, 102.8);
   ctx.closePath();
-  const noseGrad = ctx.createLinearGradient(244, 108, 268, 93);
+  const noseGrad = ctx.createLinearGradient(247, 107, 265, 94);
   noseGrad.addColorStop(0, css(mix(noseCol, [255, 214, 196], 0.28)));
   noseGrad.addColorStop(0.55, css(noseCol));
   noseGrad.addColorStop(1, css(mix(noseCol, [45, 24, 22], 0.28)));
@@ -8298,12 +8298,12 @@ function paintRealFace(ctx, coat, cream, eye) {
   ctx.strokeStyle = "rgba(58,32,28,0.42)";
   ctx.lineWidth = 1.15;
   ctx.stroke();
-  for (const nx of [250.2, 261.8]) {
-    ell(nx, 99.2, 2.15, 1.25);
+  for (const nx of [251.4, 260.6]) {
+    ell(nx, 99.4, 1.7, 1.05);
     ctx.fillStyle = "rgba(45,24,22,0.62)";
     ctx.fill();
   }
-  ell(251.8, 104.2, 3.4, 1.35);
+  ell(252.4, 103.6, 2.6, 1.1);
   ctx.fillStyle = "rgba(255,255,255,0.34)";
   ctx.fill();
   // 口: 人中から左右へ浅く分かれる線だけ。ωの記号にはしない。
@@ -8314,7 +8314,7 @@ function paintRealFace(ctx, coat, cream, eye) {
   for (const side of [-1, 1]) {
     ctx.beginPath();
     ctx.moveTo(256, 88.5);
-    ctx.quadraticCurveTo(256 + side * 6.5, 85.8, 256 + side * 12.5, 87.6);
+    ctx.quadraticCurveTo(256 + side * 5.4, 85.8, 256 + side * 10.2, 87.4);
     ctx.stroke();
   }
   // ひげの付け根と、毛の上を走る細いひげ。白毛では影色、暗毛では白。
@@ -8332,8 +8332,8 @@ function paintRealFace(ctx, coat, cream, eye) {
       const len = 58 + (k % 3) * 13;
       const lift = -13 + k * 5.2;
       ctx.strokeStyle = whiskerDark
-        ? "rgba(92,70,56,0.34)" : "rgba(255,252,244,0.58)";
-      ctx.lineWidth = k < 2 ? 1.15 : 0.9;
+        ? "rgba(92,70,56,0.42)" : "rgba(255,252,244,0.66)";
+      ctx.lineWidth = k < 2 ? 1.35 : 1.1;
       ctx.beginPath();
       ctx.moveTo(256 + side * 15, y0);
       ctx.quadraticCurveTo(256 + side * (15 + len * 0.52), y0 + lift * 0.35,
@@ -8341,7 +8341,9 @@ function paintRealFace(ctx, coat, cream, eye) {
       ctx.stroke();
     }
   }
-  // 目: 白目はほぼ見せず、虹彩がアーモンド形の開口を満たす。
+  // 目: 実在の猫の比率。顔幅に対して横幅は約1/6、中心間隔は
+  // 眼幅の約2.2倍、高さは横幅の約3/4のアーモンド形。
+  // 白目はほぼ見せず、虹彩が開口を満たす。
   const irisCol = mix(eye, [122, 82, 38], 0.1);
   const almond = (cx, cy, rx, ry) => {
     ctx.beginPath();
@@ -8352,26 +8354,26 @@ function paintRealFace(ctx, coat, cream, eye) {
     ctx.quadraticCurveTo(cx - rx * 0.82, cy - ry * 0.62, cx - rx, cy);
     ctx.closePath();
   };
-  for (const cx of [218, 294]) {
+  for (const cx of [224, 288]) {
     const cy = 119;
     const side = cx < 256 ? -1 : 1;
     // 眼窩の影と上まぶたの毛の縁
-    almond(cx, cy + 1.2, 22.2, 18.1);
-    ctx.fillStyle = "rgba(43,27,20,0.72)";
+    almond(cx, cy + 0.9, 16.8, 12.2);
+    ctx.fillStyle = "rgba(43,27,20,0.66)";
     ctx.fill();
-    almond(cx, cy, 20.2, 16.5);
+    almond(cx, cy, 15.0, 10.7);
     ctx.fillStyle = "#e8e2d4";
     ctx.fill();
     ctx.save();
-    almond(cx, cy, 20.2, 16.5);
+    almond(cx, cy, 15.0, 10.7);
     ctx.clip();
-    const ix = cx - side * 0.7, iy = cy + 0.4;
-    const grad = ctx.createRadialGradient(ix, iy + 3, 1.5, ix, iy, 18.5);
+    const ix = cx - side * 0.5, iy = cy + 0.3;
+    const grad = ctx.createRadialGradient(ix, iy + 2, 1.2, ix, iy, 13.9);
     grad.addColorStop(0, css(mix(irisCol, [255, 226, 170], 0.5)));
     grad.addColorStop(0.38, css(irisCol));
     grad.addColorStop(0.78, css(mix(irisCol, [54, 34, 16], 0.34)));
     grad.addColorStop(1, css(mix(irisCol, [28, 18, 10], 0.58)));
-    ell(ix, iy, 17.8, 17.1);
+    ell(ix, iy, 13.4, 11.4);
     ctx.fillStyle = grad;
     ctx.fill();
     // 虹彩の放射状の筋と斑点
@@ -8380,63 +8382,63 @@ function paintRealFace(ctx, coat, cream, eye) {
       const wobble = Math.sin(k * 12.9898) * 0.5;
       ctx.strokeStyle = k % 3
         ? "rgba(48,30,14,0.24)" : "rgba(255,232,184,0.22)";
-      ctx.lineWidth = k % 5 ? 0.65 : 1.05;
+      ctx.lineWidth = k % 5 ? 0.55 : 0.9;
       ctx.beginPath();
-      ctx.moveTo(ix + Math.cos(a) * 4.2, iy + Math.sin(a) * 5.2);
+      ctx.moveTo(ix + Math.cos(a) * 2.9, iy + Math.sin(a) * 3.6);
       ctx.quadraticCurveTo(
-        ix + Math.cos(a + wobble * 0.035) * 10,
-        iy + Math.sin(a + wobble * 0.035) * 10,
-        ix + Math.cos(a) * 17.4, iy + Math.sin(a) * 16.8);
+        ix + Math.cos(a + wobble * 0.035) * 6.8,
+        iy + Math.sin(a + wobble * 0.035) * 6.8,
+        ix + Math.cos(a) * 13.0, iy + Math.sin(a) * 11.2);
       ctx.stroke();
     }
     // 瞳孔周りの明るい輪と外縁の濃い輪
-    ell(ix, iy, 17.0, 16.4);
+    ell(ix, iy, 12.7, 10.9);
     ctx.strokeStyle = "rgba(35,22,13,0.66)";
     ctx.lineWidth = 2.1;
     ctx.stroke();
-    ell(ix, iy, 5.8, 11.4);
+    ell(ix, iy, 4.3, 7.7);
     ctx.strokeStyle = css(mix(irisCol, [255, 238, 190], 0.48), 0.72);
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.05;
     ctx.stroke();
     // 縦長の瞳孔。明るい屋外でも真っ黒な線にせず、楕円の厚みを残す。
-    ell(ix, iy, 3.8, 10.9);
+    ell(ix, iy, 2.8, 7.2);
     ctx.fillStyle = "#120d0b";
     ctx.fill();
     // 角膜反射: 主光は小さく鋭く、下側に空と地面の弱い映り込み。
-    ell(ix + 5.1, iy + 5.8, 3.0, 3.0);
+    ell(ix + 3.9, iy + 4.0, 2.2, 2.2);
     ctx.fillStyle = "rgba(255,255,255,0.96)";
     ctx.fill();
-    ell(ix - 5.8, iy - 6.9, 1.25, 1.25);
+    ell(ix - 4.3, iy - 5.1, 0.95, 0.95);
     ctx.fillStyle = "rgba(255,255,255,0.72)";
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 15.0, 14.3, 0, Math.PI * 1.08, Math.PI * 1.48);
+    ctx.ellipse(ix, iy, 11.3, 9.6, 0, Math.PI * 1.08, Math.PI * 1.48);
     ctx.strokeStyle = "rgba(190,226,255,0.34)";
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.beginPath();
-    ctx.ellipse(ix, iy, 14.3, 13.7, 0, Math.PI * 0.12, Math.PI * 0.42);
+    ctx.ellipse(ix, iy, 10.7, 9.2, 0, Math.PI * 0.12, Math.PI * 0.42);
     ctx.strokeStyle = "rgba(255,205,160,0.2)";
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.restore();
     // 上まぶた（モデル上側＝テクスチャ下側）と下まぶたの毛の線
     ctx.beginPath();
-    ctx.moveTo(cx - 21.2, cy - 0.5);
-    ctx.quadraticCurveTo(cx - 6, cy - 17.6, cx + 8, cy - 16.5);
-    ctx.quadraticCurveTo(cx + 17, cy - 14.7, cx + 21.2, cy - 0.5);
+    ctx.moveTo(cx - 15.9, cy - 0.4);
+    ctx.quadraticCurveTo(cx - 4.4, cy - 11.8, cx + 6, cy - 11.1);
+    ctx.quadraticCurveTo(cx + 12.8, cy - 9.9, cx + 15.9, cy - 0.4);
     ctx.strokeStyle = "rgba(43,27,20,0.78)";
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.3;
     ctx.lineCap = "round";
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx - 19.8, cy + 1.2);
-    ctx.quadraticCurveTo(cx, cy + 17.1, cx + 19.8, cy + 1.2);
+    ctx.moveTo(cx - 14.8, cy + 0.9);
+    ctx.quadraticCurveTo(cx, cy + 11.6, cx + 14.8, cy + 0.9);
     ctx.strokeStyle = "rgba(43,27,20,0.34)";
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = 1.15;
     ctx.stroke();
     // 目頭の小さな涙丘
-    ell(cx - side * 18.9, cy - 0.6, 1.8, 1.35);
+    ell(cx - side * 14.1, cy - 0.5, 1.45, 1.05);
     ctx.fillStyle = "rgba(139,82,76,0.72)";
     ctx.fill();
   }
@@ -8508,6 +8510,22 @@ function breedTexture(breedIdx) {
       const p = i * 4;
       const faceArt = x > 118 && x < 394 && y > 48 && y < 164;
       if (faceArt && (c === 0 || c === 3)) c = 1;
+      // 顎の島に残る白い牙の画素は口元の毛色へ戻す
+      if (c === 0 && x > 28 && x < 100 && y > 474) {
+        d[p] = (body[0] + (cream[0] - body[0]) * 0.38) * 0.94;
+        d[p + 1] = (body[1] + (cream[1] - body[1]) * 0.38) * 0.94;
+        d[p + 2] = (body[2] + (cream[2] - body[2]) * 0.38) * 0.94;
+        continue;
+      }
+      // 胸の白い楕円は淡い胸毛へ寄せる（ハチワレ・三毛の白は残す）
+      if (c === 0 && pattern !== "tuxedo" && pattern !== "calico"
+          && ((x - 384) / 44) ** 2 + ((y - 438) / 50) ** 2 < 1) {
+        const fm2 = 0.92 + furStreak(x, y) * 0.16;
+        d[p] = (body[0] + (cream[0] - body[0]) * 0.42) * fm2;
+        d[p + 1] = (body[1] + (cream[1] - body[1]) * 0.42) * fm2;
+        d[p + 2] = (body[2] + (cream[2] - body[2]) * 0.42) * fm2;
+        continue;
+      }
       if (c === 0) continue;
       if (c === 2) {
         const m = mixT[i];
@@ -8521,7 +8539,7 @@ function breedTexture(breedIdx) {
         const fs = furStreak(x, y) * 0.5 + 0.5;
         const fm = 0.9 + fs * 0.2;
         const blend = (pattern === "tabby" || pattern === "solid"
-          || pattern === "point") ? 0.58 : 0.08;
+          || pattern === "point") ? 0.82 : 0.08;
         d[p] = (cream[0] + (body[0] - cream[0]) * blend) * fm;
         d[p + 1] = (cream[1] + (body[1] - cream[1]) * blend) * fm;
         d[p + 2] = (cream[2] + (body[2] - cream[2]) * blend) * fm;
@@ -8623,7 +8641,8 @@ function breedTexture(breedIdx) {
         const sway = (frnd() - 0.5) * 6;
         const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
         const dark = frnd() < 0.52;
-        const baseA = pass === 0 ? 0.085 + frnd() * 0.13 : 0.11 + frnd() * 0.16;
+        const baseA = (pass === 0 ? 0.1 + frnd() * 0.15 : 0.13 + frnd() * 0.19)
+          * (SOFTWARE_GL ? 1.45 : 1);
         bctx.strokeStyle = dark
           ? `rgba(${stripe[0]},${stripe[1]},${stripe[2]},${baseA * aMul})`
           : `rgba(${cream[0] | 0},${cream[1] | 0},${cream[2] | 0},${(baseA + 0.018) * aMul})`;
@@ -8781,7 +8800,11 @@ function offsetShellMaterial(material, width, droop = 0) {
         "float groomHead = smoothstep(0.36, 0.5, transformed.y);\n" +
         "vec3 groomDir = normalize(vec3(0.0, -0.72 - groomHead * 0.2," +
         " -groomBack + groomHead * 0.16));\n" +
-        "transformed += normal * uShellW + groomDir * uShellDroop;");
+        "float tailRegion = 1.0 - smoothstep(-0.26, -0.17, transformed.z);" +
+        "float headRegion = smoothstep(0.34, 0.44, transformed.y);" +
+        "float shellScale = 1.0 - tailRegion * 0.38 - headRegion * 0.3;" +
+        "transformed += normal * uShellW * shellScale" +
+        " + groomDir * uShellDroop * shellScale;");
   };
   material.customProgramCacheKey = () => prevKey + "|furShell2";
   return material;
@@ -8939,8 +8962,8 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   else if (coat.name === "サイベリアン") { shape.x = 1.04; shape.z = 1.03; shape.y = 1.01; }
   else if (coat.name === "茶トラ猫") { shape.z = 1.02; }
   const wrap = new THREE.Group();
-  wrap.scale.set(CAT3D_SCALE * shape.x * 0.86, CAT3D_SCALE * shape.y * 1.12,
-    CAT3D_SCALE * shape.z * 1.22);
+  wrap.scale.set(CAT3D_SCALE * shape.x * 0.88, CAT3D_SCALE * shape.y * 1.08,
+    CAT3D_SCALE * shape.z * 1.24);
   wrap.add(model);
   bodyG.add(wrap);
   const breedTex = breedTexture(breedIdx);
@@ -8952,7 +8975,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     roughness: 0.88,
     roughnessMap: furDetail,
     bumpMap: furDetail,
-    bumpScale: 0.22,
+    bumpScale: 0.36,
     metalness: 0,
     envMapIntensity: 0.58
   };
@@ -8968,17 +8991,17 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   const furLen = coat.fur ?? 0.8;
   // ソフトウェアGLでも毛シェル自体は残し、層数だけを性能段階にする。
   const shellTs = detailCat
-    ? (SOFTWARE_GL ? [0.42, 0.85] : [0.16, 0.3, 0.43, 0.55, 0.66, 0.76, 0.85])
-    : (SOFTWARE_GL ? [0.84] : [0.28, 0.58, 0.84]);
+    ? (SOFTWARE_GL ? [0.3, 0.58, 0.85] : [0.16, 0.3, 0.43, 0.55, 0.66, 0.76, 0.85])
+    : (SOFTWARE_GL ? [0.85] : [0.28, 0.58, 0.84]);
   const shellLayers = shellTs.map((t) => detailCat ? {
-    w: (0.0016 + t * 0.0095) * (0.62 + furLen * 0.48),
-    cut: 0.16 + t * 0.58,
+    w: (0.0018 + t * 0.0105) * (0.66 + furLen * 0.5),
+    cut: 0.1 + t * 0.52,
     droop: (0.0005 + t * t * 0.006) * (0.7 + furLen * 0.42),
     tip: 0.94 + t * 0.2,
     root: 1 - t * 0.1
   } : {
-    w: (0.0024 + t * 0.008) * (0.62 + furLen * 0.48),
-    cut: 0.24 + t * 0.52,
+    w: (0.0026 + t * 0.009) * (0.66 + furLen * 0.5),
+    cut: 0.16 + t * 0.48,
     droop: (0.0008 + t * t * 0.0048) * (0.7 + furLen * 0.42),
     tip: 0.96 + t * 0.17,
     root: 1 - t * 0.08
@@ -9048,58 +9071,69 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
   model.traverse((o) => { if (o.isBone) bones[o.name] = o; });
   const boneTweaks = [];
   const tweak = (name, t) => { if (bones[name]) boneTweaks.push({ bone: bones[name], ...t }); };
-  // 全品種共通: 頭を小さくし、耳は自然な大きさへ戻し、脚は細くする。
-  // 尻尾の太さは毛の長さで決める（品種差分は下で上書き）。
-  tweak("Head", { scaleXYZ: [0.8, 0.83, 0.86] });
-  tweak("Ear_L", { scaleAll: 0.98, rotZ: 0.05 });
-  tweak("Ear_R", { scaleAll: 0.98, rotZ: -0.05 });
-  for (const n of ["Tail_1", "Tail_2"])
-    tweak(n, { scaleXZ: 0.86 + furLen * 0.32 });
+  // 全品種共通の比率: 実在の猫に合わせ、頭は体幅と同程度まで小さく、
+  // 耳は頭幅の4割近い長さに、脚は細く、尻尾は根元から先へ細くなる。
+  // 元モデルは頭幅0.40・体幅0.24・耳長0.09・尻尾径0.069のデフォルメ比率。
+  tweak("Head", { scaleXYZ: [0.7, 0.78, 0.8] });
+  tweak("Ear_L", { scaleXYZ: [1.02, 1.24, 1.0], rotZ: 0.05 });
+  tweak("Ear_R", { scaleXYZ: [1.02, 1.24, 1.0], rotZ: -0.05 });
+  const tailBase = 0.76 + furLen * 0.2;
+  tweak("Tail_1", { scaleXZ: tailBase, scaleY: 1.02 });
+  tweak("Tail_2", { scaleXZ: tailBase * 0.84, scaleY: 1.08 });
   for (const n of ["FrontUpperLeg_L", "FrontUpperLeg_R",
-      "BackUpperLeg_L", "BackUpperLeg_R"]) tweak(n, { scaleXZ: 1.0 });
+      "BackUpperLeg_L", "BackUpperLeg_R"]) tweak(n, { scaleXZ: 0.72 });
   for (const n of ["FrontLowerLeg_L", "FrontLowerLeg_R",
-      "BackLowerLeg_L", "BackLowerLeg_R"]) tweak(n, { scaleXZ: 0.82 });
+      "BackLowerLeg_L", "BackLowerLeg_R"]) tweak(n, { scaleXZ: 0.6 });
   if (coat.name === "スコティッシュフォールド") {
-    tweak("Ear_L", { rotX: 1.24, scaleAll: 0.86 });
-    tweak("Ear_R", { rotX: 1.24, scaleAll: 0.86 });
-    tweak("Head", { scaleXYZ: [0.98, 0.94, 0.92] });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.12 });
+    tweak("Ear_L", { rotX: 1.24, scaleXYZ: [0.95, 1.0, 0.95] });
+    tweak("Ear_R", { rotX: 1.24, scaleXYZ: [0.95, 1.0, 0.95] });
+    tweak("Head", { scaleXYZ: [0.78, 0.82, 0.82] });
+    tweak("Tail_1", { scaleXZ: 0.98 }); tweak("Tail_2", { scaleXZ: 0.8 });
   }
   if (coat.name === "マンチカン") {
     for (const n of ["FrontUpperLeg_L", "FrontUpperLeg_R", "BackUpperLeg_L", "BackUpperLeg_R"])
       tweak(n, { scaleY: 0.46 });
     for (const n of ["FrontLowerLeg_L", "FrontLowerLeg_R", "BackLowerLeg_L", "BackLowerLeg_R"])
       tweak(n, { scaleY: 0.58 });
-    tweak("Ear_L", { scaleAll: 1.04 });
-    tweak("Ear_R", { scaleAll: 1.04 });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleY: 1.12 });
+    tweak("Ear_L", { scaleXYZ: [1.05, 1.28, 1.0] });
+    tweak("Ear_R", { scaleXYZ: [1.05, 1.28, 1.0] });
+    tweak("Tail_1", { scaleXZ: 0.86, scaleY: 1.04 });
+    tweak("Tail_2", { scaleXZ: 0.7, scaleY: 1.1 });
   }
   if (coat.name === "メインクーン") {
-    tweak("Ear_L", { scaleXYZ: [0.94, 1.3, 0.94], rotZ: 0.1 });
-    tweak("Ear_R", { scaleXYZ: [0.94, 1.3, 0.94], rotZ: -0.1 });
-    tweak("Head", { scaleXYZ: [0.94, 0.92, 0.9] });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.48 });
+    tweak("Ear_L", { scaleXYZ: [1.0, 1.42, 1.0], rotZ: 0.1 });
+    tweak("Ear_R", { scaleXYZ: [1.0, 1.42, 1.0], rotZ: -0.1 });
+    tweak("Head", { scaleXYZ: [0.76, 0.81, 0.82] });
+    tweak("Tail_1", { scaleXZ: 1.14, scaleY: 1.02 });
+    tweak("Tail_2", { scaleXZ: 0.96, scaleY: 1.08 });
   }
   if (coat.name === "サイベリアン") {
-    tweak("Head", { scaleXYZ: [0.82, 0.85, 0.88] });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.28 });
+    tweak("Head", { scaleXYZ: [0.71, 0.79, 0.81] });
+    tweak("Tail_1", { scaleXZ: 1.08, scaleY: 1.0 });
+    tweak("Tail_2", { scaleXZ: 0.9, scaleY: 1.05 });
   }
   if (coat.name === "ペルシャ猫") {
-    tweak("Head", { scaleXYZ: [1.0, 0.9, 0.82] });
-    tweak("Ear_L", { rotX: 0.28, scaleAll: 0.82 });
-    tweak("Ear_R", { rotX: 0.28, scaleAll: 0.82 });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.4 });
+    tweak("Head", { scaleXYZ: [0.8, 0.78, 0.72] });
+    tweak("Ear_L", { rotX: 0.28, scaleXYZ: [0.9, 1.0, 0.9] });
+    tweak("Ear_R", { rotX: 0.28, scaleXYZ: [0.9, 1.0, 0.9] });
+    tweak("Tail_1", { scaleXZ: 1.1, scaleY: 0.98 });
+    tweak("Tail_2", { scaleXZ: 0.92, scaleY: 1.04 });
   }
   if (coat.name === "シャム猫") {
-    tweak("Ear_L", { scaleXYZ: [1.08, 1.24, 1.08] });
-    tweak("Ear_R", { scaleXYZ: [1.08, 1.24, 1.08] });
-    tweak("Head", { scaleXYZ: [0.86, 0.9, 0.92] });
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 0.6, scaleY: 1.2 });
+    tweak("Ear_L", { scaleXYZ: [1.12, 1.45, 1.05] });
+    tweak("Ear_R", { scaleXYZ: [1.12, 1.45, 1.05] });
+    tweak("Head", { scaleXYZ: [0.68, 0.79, 0.84] });
+    tweak("Tail_1", { scaleXZ: 0.58, scaleY: 1.1 });
+    tweak("Tail_2", { scaleXZ: 0.48, scaleY: 1.16 });
   }
-  if (coat.name === "白猫")
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleXZ: 1.24 });
-  if (coat.name === "茶トラ猫")
-    for (const n of ["Tail_1", "Tail_2"]) tweak(n, { scaleY: 1.08 });
+  if (coat.name === "白猫") {
+    tweak("Tail_1", { scaleXZ: 1.0, scaleY: 1.0 });
+    tweak("Tail_2", { scaleXZ: 0.84, scaleY: 1.08 });
+  }
+  if (coat.name === "茶トラ猫") {
+    tweak("Tail_1", { scaleXZ: 0.88, scaleY: 1.04 });
+    tweak("Tail_2", { scaleXZ: 0.74, scaleY: 1.1 });
+  }
   // ひげ: 頭ボーンへスキニングした細いチューブ12本を1ドローで描く。
   // テクスチャ上の線ではなく、横顔でも立体として残る。
   let whiskers = null;
@@ -9110,10 +9144,10 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
       const pos = [], nor = [], skinIdx = [], skinW = [], index = [];
       let vOff = 0;
       const addWhisker = (side, row) => {
-        const root = new THREE.Vector3(side * 0.034, 0.252 + row * 0.012, 0.224);
-        const ctrl = new THREE.Vector3(side * 0.105, 0.262 + row * 0.018, 0.205);
-        const tip = new THREE.Vector3(side * (0.175 + (row % 2) * 0.018),
-          0.242 + row * 0.026, 0.158 + row * 0.008);
+        const root = new THREE.Vector3(side * 0.036, 0.25 + row * 0.01, 0.224);
+        const ctrl = new THREE.Vector3(side * 0.135, 0.26 + row * 0.016, 0.2);
+        const tip = new THREE.Vector3(side * (0.225 + (row % 2) * 0.024),
+          0.236 + row * 0.024, 0.145 + row * 0.008);
         const curve = new THREE.QuadraticBezierCurve3(root, ctrl, tip);
         const segs = 6, radial = 4;
         for (let sIdx = 0; sIdx <= segs; sIdx++) {
@@ -9122,7 +9156,7 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
           const tan = curve.getTangent(t).normalize();
           const sideV = new THREE.Vector3(0, 1, 0).cross(tan).normalize();
           const upV = tan.clone().cross(sideV).normalize();
-          const radius = 0.00155 * (1 - t * 0.72);
+          const radius = 0.0023 * (1 - t * 0.66);
           for (let rIdx = 0; rIdx < radial; rIdx++) {
             const a = rIdx / radial * Math.PI * 2;
             const n = sideV.clone().multiplyScalar(Math.cos(a))
@@ -9155,9 +9189,9 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
       geo.setIndex(index);
       const darkCoat = coat.body < 0x666666;
       whiskers = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({
-        color: darkCoat ? 0xf4efe6 : 0xd8c8b8,
+        color: darkCoat ? 0xffffff : 0x9a7c64,
         roughness: 0.42, metalness: 0, envMapIntensity: 0.7,
-        transparent: true, opacity: 0.82
+        transparent: true, opacity: 0.9
       }));
       whiskers.bind(src.skeleton, src.bindMatrix);
       whiskers.frustumCulled = false;
@@ -9172,8 +9206,8 @@ function makeCat3D(i, breedIdx = 0, isLocal = false, detail = true) {
     g.add(marker);
   }
   const baseScale = 1 + ((coat.scale ?? 1) - 1) * 0.7;
-  const effH = 0.562 * CAT3D_SCALE * shape.y * 1.12 * baseScale * 0.92;
-  const effW = 0.4 * CAT3D_SCALE * shape.x * 0.86 * baseScale;
+  const effH = 0.562 * CAT3D_SCALE * shape.y * 1.08 * baseScale * 0.92;
+  const effW = 0.4 * CAT3D_SCALE * shape.x * 0.88 * baseScale;
   const crown = makeCrown();
   crown.position.set(0, effH * 0.94, 0);
   crown.rotation.z = 0.14;
@@ -12100,7 +12134,7 @@ class CatSurvivalGame {
       const bladeSegs = SOFTWARE_GL ? 2 : 4;
       for (let si = 0; si <= bladeSegs; si++) {
         const t = si / bladeSegs;
-        const w = 0.035 * (1 - t * 0.86);
+        const w = 0.062 * (1 - t * 0.84);
         const bend = t * t * 0.22;
         bladePos.push(-w, t, bend, w, t, bend);
         bladeNor.push(0, 0.25, 1, 0, 0.25, 1);
@@ -12144,28 +12178,28 @@ class CatSurvivalGame {
       for (let layer = 0; layer < LAYERS; layer++) {
         const outer = this.game.tiles.filter((tile) =>
           tile.layer === layer && hexNorm(tile.q, tile.r) >= LAYER_RADII[layer] - 1);
-        const count = SOFTWARE_GL ? 100 : 460;
+        const count = SOFTWARE_GL ? 180 : 460;
         const grass = new THREE.InstancedMesh(bladeGeo, this.grassMat, count);
         grass.userData.fullCount = count;
         for (let i = 0; i < count; i++) {
           const tile = outer[(grnd() * outer.length) | 0];
           const c = tileCenter(tile.q, tile.r);
           const radial = Math.hypot(c.x, c.z) || 1;
-          const out = 0.68 + grnd() * 0.42;
+          const out = 0.4 + grnd() * 0.5;
           dummy.position.set(
             c.x + c.x / radial * out + (grnd() - 0.5) * 0.55,
-            layerY(layer) + 0.02 + grnd() * 0.12,
+            layerY(layer) + 0.07 + grnd() * 0.1,
             c.z + c.z / radial * out + (grnd() - 0.5) * 0.55);
           dummy.rotation.set(
             (grnd() - 0.5) * 0.55 + c.z / radial * 0.42,
             grnd() * Math.PI * 2,
             (grnd() - 0.5) * 0.55 - c.x / radial * 0.42);
-          const sc = 0.34 + grnd() * 0.42;
+          const sc = 0.52 + grnd() * 0.5;
           dummy.scale.set(0.8 + grnd() * 0.7, sc, 1);
           dummy.updateMatrix();
           grass.setMatrixAt(i, dummy.matrix);
           grass.setColorAt(i, new THREE.Color().setHSL(
-            0.29 + grnd() * 0.045, 0.42 + grnd() * 0.22, 0.3 + grnd() * 0.18));
+            0.29 + grnd() * 0.045, 0.35 + grnd() * 0.2, 0.62 + grnd() * 0.3));
         }
         grass.frustumCulled = false;
         grass.castShadow = false;
@@ -12605,36 +12639,10 @@ class CatSurvivalGame {
       const alpha = new THREE.InstancedBufferAttribute(new Float32Array(12), 1);
       alpha.setUsage(THREE.DynamicDrawUsage);
       blobGeo.setAttribute("aAlpha", alpha);
-      const blobMat = new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false,
-        uniforms: { uMap: { value: glowTexture() },
-          uColor: { value: new THREE.Color(0x1d1620) } },
-        vertexShader: `
-          attribute float aAlpha;
-          varying vec2 vUv;
-          varying float vAlpha;
-          void main() {
-            vUv = uv;
-            vAlpha = aAlpha;
-            gl_Position = projectionMatrix * modelViewMatrix *
-              instanceMatrix * vec4(position, 1.0);
-          }`,
-        fragmentShader: `
-          uniform sampler2D uMap;
-          uniform vec3 uColor;
-          varying vec2 vUv;
-          varying float vAlpha;
-          void main() {
-            float d = length((vUv - vec2(0.5)) * vec2(2.0));
-            float core = 1.0 - smoothstep(0.18, 0.72, d);
-            float edge = texture2D(uMap, vUv).a;
-            float a = max(core * 0.82, edge * 0.72) * vAlpha;
-            if (a < 0.003) discard;
-            gl_FragColor = vec4(uColor, a);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }`
-      });
+      const blobMat = new THREE.MeshBasicMaterial({
+        map: glowTexture(), color: 0x140f18, transparent: true,
+        opacity: 0.85, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2 });
       this.blobMesh = new THREE.InstancedMesh(blobGeo, blobMat, 12);
       this.blobMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.blobMesh.renderOrder = 2;
@@ -14352,11 +14360,11 @@ class CatSurvivalGame {
           const sc = THREE.MathUtils.clamp(1.22 - hgt * 0.04, 0.4, 1.22);
           const breedScale = cat.breed === 8 ? 1.16 : cat.breed === 10 ? 1.12 : 1;
           this.dummy.position.set(
-            cat.x - Math.min(0.42, hgt * 0.035), groundY + 0.07,
+            cat.x - Math.min(0.42, hgt * 0.035), groundY + 0.1,
             cat.z - Math.min(0.24, hgt * 0.02));
-          this.dummy.scale.set(sc * 1.28 * breedScale,
-            sc * 0.9 * breedScale, 1);
-          alphaAttr.setX(i, THREE.MathUtils.clamp(0.94 - hgt * 0.035, 0.18, 0.94));
+          this.dummy.scale.set(sc * 1.55 * breedScale,
+            sc * 1.0 * breedScale, 1);
+          alphaAttr.setX(i, THREE.MathUtils.clamp(1.0 - hgt * 0.03, 0.22, 1.0));
         }
         this.dummy.rotation.set(-Math.PI / 2, 0, 0);
         this.dummy.updateMatrix();
@@ -15307,10 +15315,10 @@ function breedFaceSVG(i) {
       + (f.tuft ? `<path d="M${tipX} 7 l${side < 0 ? -3 : 3} -5 M${tipX} 7 l${side < 0 ? 1 : -1} -6" stroke="${f.dark}" stroke-width="1.8" stroke-linecap="round"/>` : "");
   };
   const eye = (cx) =>
-    `<path d="M${cx - 6.4} 36 Q${cx - 2} 29.8 ${cx + 3.4} 30.6 Q${cx + 6} 32 ${cx + 6.4} 36 Q${cx + 2} 42.2 ${cx - 3.4} 41.4 Q${cx - 6} 40 ${cx - 6.4} 36 Z" fill="${f.eye}" stroke="#2b1d16" stroke-width="1.15"/>`
-    + `<ellipse cx="${cx}" cy="36" rx="1.25" ry="4.4" fill="#120d0b"/>`
-    + `<circle cx="${cx + 1.8}" cy="33.6" r="0.95" fill="#ffffff"/>`
-    + `<circle cx="${cx - 2.1}" cy="38.7" r="0.45" fill="#ffffff" opacity="0.75"/>`;
+    `<path d="M${cx - 4.7} 36 Q${cx - 1.5} 31.6 ${cx + 2.5} 32.2 Q${cx + 4.4} 33.2 ${cx + 4.7} 36 Q${cx + 1.5} 40.4 ${cx - 2.5} 39.8 Q${cx - 4.4} 39 ${cx - 4.7} 36 Z" fill="${f.eye}" stroke="#2b1d16" stroke-width="1.0"/>`
+    + `<ellipse cx="${cx}" cy="36" rx="0.9" ry="3.1" fill="#120d0b"/>`
+    + `<circle cx="${cx + 1.3}" cy="34.2" r="0.7" fill="#ffffff"/>`
+    + `<circle cx="${cx - 1.5}" cy="38" r="0.35" fill="#ffffff" opacity="0.75"/>`;
   let pattern = "";
   if (f.stripes)
     pattern = `<path d="M26 19 v5 M32 17.5 v5.5 M38 19 v5" stroke="${f.dark}" stroke-width="2.2" stroke-linecap="round" opacity="0.55"/>`;
@@ -15330,8 +15338,8 @@ function breedFaceSVG(i) {
     + ear(-1) + ear(1)
     + `<ellipse cx="32" cy="36" rx="24" ry="22" fill="${f.fur}" stroke="${line}" stroke-width="1.6"/>`
     + `<g clip-path="url(#${clipId})">${pattern}</g>`
-    + `<ellipse cx="32" cy="47" rx="9.2" ry="6" fill="${f.muzzle}" opacity="0.72"/>`
-    + eye(21) + eye(43)
+    + `<ellipse cx="32" cy="47" rx="7.6" ry="5.2" fill="${f.muzzle}" opacity="0.72"/>`
+    + eye(22.4) + eye(41.6)
     + `<path d="M28.6 43.4 Q32 45.4 35.4 43.4 Q34.8 40.6 32 40.2 Q29.2 40.6 28.6 43.4 Z" fill="${nose}"/>`
     + `<path d="M32 45 v1.2 M32 46.2 q-3 .9 -5.6 -.3 M32 46.2 q3 .9 5.6 -.3" fill="none" stroke="#4a322a" stroke-width="1.05" stroke-linecap="round"/>`
     + whisker
@@ -15497,7 +15505,7 @@ function initPreview() {
   previewCamera = new THREE.PerspectiveCamera(30, 230 / 190, 0.1, 50);
   // 顔の高さから正面寄りに見る(上から見下ろすと瞼が目に被って
   // 強膜リングとキャッチライトが読めなくなる)
-  previewCamera.position.set(0.62, 0.98, 3.45);
+  previewCamera.position.set(0.55, 1.0, 3.05);
   previewCamera.lookAt(0, 0.8, 0);
   applyEnvironment(previewScene, previewRenderer, 0.72);
   previewRenderer.shadowMap.enabled = true;
@@ -15560,7 +15568,7 @@ function setPreviewBreed(i) {
   previewCat = makeCat(0, i, false, true);
   // 3D猫はプレビュー枠いっぱいに、スプライト時は従来の収め方
   previewCat.scale.setScalar(previewCat.userData.is3D
-    ? Math.min(0.97, 1.56 / (previewCat.userData.spriteH || 1.85)) : 0.84);
+    ? Math.min(1.14, 1.82 / (previewCat.userData.spriteH || 1.85)) : 0.84);
   // プレビューは目が大きく開くidle（idle_altは半目で眠そうに見える）
   if (previewCat.userData.is3D && previewCat.userData.actions.idle) {
     previewCat.userData.actions.idle.reset().play();
@@ -15715,7 +15723,7 @@ function renderBreedIcons() {
         applyCatFace(u, 8000, 3, "title", null);
       }
       const ih = u.spriteH || 1.78;
-      iconCam.position.set(0.16, ih * 0.62, 2.55);
+      iconCam.position.set(0.14, ih * 0.62, 1.8);
       iconCam.lookAt(0, ih * 0.63, 0);
       iconScene.add(cat);
       iconRendering = true;
