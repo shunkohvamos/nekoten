@@ -1553,7 +1553,18 @@ function barTexture() {
   return _barTex;
 }
 // 頭上の名前プレート: 自分は金のプレート（逆三角形の上）、相手は濃紺のプレート
+var _nameplateTexCache = new Map();
 function makeNameplate(text, isLocal) {
+  const cacheKey = (isLocal ? "L|" : "C|") + text;
+  const cached = _nameplateTexCache.get(cacheKey);
+  if (cached) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: cached.tex, transparent: true,
+      depthWrite: false, depthTest: false }));
+    sp.scale.set(cached.w, cached.h, 1);
+    sp.renderOrder = isLocal ? 13 : 11;
+    return sp;
+  }
   const fontPx = 62;
   const font = "800 " + fontPx + "px \"M PLUS Rounded 1c\", \"Hiragino Maru Gothic ProN\", \"Hiragino Sans\", sans-serif";
   const measure = document.createElement("canvas").getContext("2d");
@@ -1594,6 +1605,7 @@ function makeNameplate(text, isLocal) {
   if (w > maxW) { w = maxW; h = w * cv.height / cv.width; }
   sp.scale.set(w, h, 1);
   sp.renderOrder = isLocal ? 13 : 11;
+  _nameplateTexCache.set(cacheKey, { tex: sp.material.map, w, h });
   return sp;
 }
 // 優勝の王冠
@@ -1671,15 +1683,21 @@ function startLoadModels() {
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return bytes.buffer;
   };
-  const parseAll = () => {
-    const jobs = Object.entries(window.NEKOTEN_GLB || {}).map(([key, b64]) =>
-      loader.parseAsync(decode(b64), "").then((gltf) => { modelTemplates[key] = gltf.scene; }));
+  const parseAll = async () => {
+    // 背景モデルは1つずつ、フレームを空けながら解釈する
+    // （全モデル同時parseでタイトル表示のメインスレッドを塞がない）
+    const entries = Object.entries(window.NEKOTEN_GLB || {});
     // 解釈済みのbase64は保持しない（メモリとGC圧を下げる）
     window.NEKOTEN_GLB = null;
-    Promise.allSettled(jobs).then(() => {
-      modelsSettled = true;
-      if (onPropsReady) onPropsReady();
-    });
+    for (const [key, b64] of entries) {
+      try {
+        const gltf = await loader.parseAsync(decode(b64), "");
+        modelTemplates[key] = gltf.scene;
+      } catch {}
+      await new Promise((r) => window.setTimeout(r, 0));
+    }
+    modelsSettled = true;
+    if (onPropsReady) onPropsReady();
   };
   if (window.NEKOTEN_GLB) { parseAll(); return; }
   // 背景小物はタイトル表示・操作開始を待たせない。初回転送から外し、
@@ -1800,6 +1818,7 @@ function penguinMat(color, roughness = 0.52) {
   return m;
 }
 var _penguinBodyGeo = null;
+var _penguinVertexMat = null;
 function penguinBodyGeo() {
   if (_penguinBodyGeo) return _penguinBodyGeo;
   // 卵型: 下が丸く広く、上へ向けてすぼまる。頭と胴は分けず一体。
@@ -1808,11 +1827,13 @@ function penguinBodyGeo() {
     [0.575, 0.84], [0.545, 1.14], [0.47, 1.40], [0.365, 1.60],
     [0.225, 1.745], [0.012, 1.83]
   ].map(([r, y]) => new THREE.Vector2(r, y));
-  _penguinBodyGeo = new THREE.LatheGeometry(profile, 44);
+  _penguinBodyGeo = new THREE.LatheGeometry(profile, 36);
   return _penguinBodyGeo;
 }
 function penguinBall(color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0, rough = 0.52) {
-  const m = new THREE.Mesh(unitSphere(), penguinMat(color, rough));
+  // 目・頬・斑点など小さいパーツは低分割球で十分なめらか（三角形削減）
+  const geo = Math.max(sx, sy, sz) < 0.13 ? lowSphere() : unitSphere();
+  const m = new THREE.Mesh(geo, penguinMat(color, rough));
   m.position.set(x, y, z);
   m.scale.set(sx, sy, sz);
   m.rotation.set(rx, ry, rz);
@@ -1840,7 +1861,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
   const bandCount = coat.band ?? 0;
   for (let b = 0; b < bandCount; b++) {
     const band = new THREE.Mesh(
-      new THREE.TorusGeometry(0.545 - b * 0.012, 0.038, 10, 44),
+      new THREE.TorusGeometry(0.545 - b * 0.012, 0.038, 8, 32),
       penguinMat(bodyCol, 0.55));
     band.position.set(0, 1.02 - b * 0.13, 0.075);
     band.rotation.x = Math.PI / 2 - 0.10;
@@ -1861,7 +1882,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
   // 尾（短い三角を後ろ下へ）
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.34, -0.44);
-  const tailGeo = new THREE.ConeGeometry(0.16, 0.42, 20);
+  const tailGeo = new THREE.ConeGeometry(0.16, 0.42, 14);
   tailGeo.scale(1.25, 1, 0.42);
   const tail = new THREE.Mesh(tailGeo, penguinMat(bodyCol, 0.55));
   tail.position.set(0, -0.10, -0.13);
@@ -1921,7 +1942,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
         0.12, 0.20, 0.11, 0.1, side * 0.5, side * -0.25, 0.58));
   if (coat.chinStrap) { // ヒゲの顎ひも
     const strap = new THREE.Mesh(
-      new THREE.TorusGeometry(0.375, 0.021, 8, 44),
+      new THREE.TorusGeometry(0.375, 0.021, 8, 32),
       penguinMat(bodyCol, 0.55));
     strap.position.set(0, HY(1.44), 0.06);
     strap.rotation.x = Math.PI / 2 - 0.62;
@@ -1970,7 +1991,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
 
   // くちばし: 上は三角錐を潰して前下へ、下は小さく開く
   const beakLen = coat.beakLen ?? 1, beakW = coat.beakW ?? 1;
-  const upperGeo = new THREE.ConeGeometry(0.118 * beakW, 0.43 * beakLen, 24);
+  const upperGeo = new THREE.ConeGeometry(0.118 * beakW, 0.43 * beakLen, 18);
   upperGeo.scale(1, 1, 0.58);
   const upperBeak = new THREE.Mesh(upperGeo, penguinMat(beakCol, 0.42));
   upperBeak.position.set(0, HY(1.415), 0.515);
@@ -1979,7 +2000,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
   headG.add(upperBeak);
   const lowerPivot = new THREE.Group();
   lowerPivot.position.set(0, HY(1.375), 0.40);
-  const lowerGeo = new THREE.ConeGeometry(0.09 * beakW, 0.31 * beakLen, 20);
+  const lowerGeo = new THREE.ConeGeometry(0.09 * beakW, 0.31 * beakLen, 14);
   lowerGeo.scale(1, 1, 0.5);
   const lowerBeak = new THREE.Mesh(lowerGeo,
     penguinMat(coat.beakLower ?? beakCol, 0.45));
@@ -2001,13 +2022,13 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
   const acc = coat.accessory, accCol = coat.accColor ?? 0xff5d8f;
   if (acc === "scarf") {
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.43, 0.095, 12, 40), penguinMat(accCol, 0.7));
+      new THREE.TorusGeometry(0.43, 0.095, 10, 32), penguinMat(accCol, 0.7));
     ring.position.set(0, 1.235, 0.01);
     ring.rotation.x = Math.PI / 2 - 0.08;
     ring.scale.set(1, 0.92, 1);
     ring.castShadow = true;
     const drape = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.085, 0.30, 6, 14), penguinMat(accCol, 0.7));
+      new THREE.CapsuleGeometry(0.085, 0.30, 5, 12), penguinMat(accCol, 0.7));
     drape.position.set(0.20, 1.00, 0.52);
     drape.rotation.set(0.12, 0, -0.14);
     drape.scale.set(1, 1, 0.55);
@@ -2018,7 +2039,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
     cap.position.set(0.03, HY(1.74), 0.02);
     cap.rotation.set(-0.10, 0, 0.10);
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.335, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.SphereGeometry(0.335, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2),
       penguinMat(accCol, 0.6));
     dome.scale.set(1, 0.72, 0.94);
     dome.castShadow = true;
@@ -2032,12 +2053,12 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
     hat.position.set(-0.02, HY(1.695), 0.01);
     hat.rotation.z = -0.08;
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.365, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.SphereGeometry(0.365, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2),
       penguinMat(accCol, 0.78));
     dome.scale.set(1, 1.0, 0.94);
     dome.castShadow = true;
     const brim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.335, 0.055, 10, 36), penguinMat(0xffffff, 0.78));
+      new THREE.TorusGeometry(0.335, 0.055, 8, 28), penguinMat(0xffffff, 0.78));
     brim.rotation.x = Math.PI / 2;
     brim.scale.set(1, 0.94, 1);
     const pom = penguinBall(0xffffff, 0, 0.375, 0, 0.095, 0.095, 0.095, 0, 0, 0, 0.85);
@@ -2048,7 +2069,7 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
     bow.position.set(0.27, HY(1.68), 0.24);
     bow.rotation.set(-0.2, 0.5, 0.25);
     for (const side of [-1, 1]) {
-      const loopGeo = new THREE.ConeGeometry(0.085, 0.20, 16);
+      const loopGeo = new THREE.ConeGeometry(0.085, 0.20, 12);
       loopGeo.scale(1, 1, 0.45);
       const loop = new THREE.Mesh(loopGeo, penguinMat(accCol, 0.6));
       loop.position.x = side * 0.095;
@@ -2057,6 +2078,66 @@ function makePenguin(i, breedIdx = 0, isLocal = false) {
     }
     bow.add(penguinBall(0xffffff, 0, 0, 0.02, 0.045, 0.045, 0.04, 0, 0, 0, 0.6));
     headG.add(bow);
+  }
+
+  // 動かないパーツ（体・腹・帯・顔・くちばし上・飾り）は頂点カラーの
+  // 1メッシュへ統合し、12羽＋巨大ペンギンの描画コールを大きく減らす。
+  // 羽・足・尾・目・下くちばしなど動く部品はそのまま残す。
+  {
+    if (!_penguinVertexMat)
+      _penguinVertexMat = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.55, metalness: 0,
+        envMapIntensity: 0.85 });
+    const animated = new Set([...eyes, ...xEyes, lowerPivot]);
+    const mergeStatic = (parent) => {
+      const parts = [], remove = [];
+      for (const child of [...parent.children]) {
+        if (child.isMesh) {
+          child.updateMatrix();
+          parts.push({ geo: child.geometry,
+            color: child.material.color.getHex(), matrix: child.matrix });
+          remove.push(child);
+        } else if (child.isGroup && !animated.has(child)
+            && parent === headG) {
+          // 帽子・リボンなど静的な飾りグループをほどいて統合する
+          child.updateMatrix();
+          for (const m of child.children) {
+            if (!m.isMesh) continue;
+            m.updateMatrix();
+            parts.push({ geo: m.geometry,
+              color: m.material.color.getHex(),
+              matrix: new THREE.Matrix4().multiplyMatrices(
+                child.matrix, m.matrix) });
+          }
+          remove.push(child);
+        }
+      }
+      if (parts.length < 2) return;
+      for (const r of remove) parent.remove(r);
+      const merged = mergePartsIndexed(parts, _penguinVertexMat);
+      merged.castShadow = true;
+      merged.receiveShadow = parent === bodyG;
+      parent.add(merged);
+    };
+    mergeStatic(bodyG);
+    mergeStatic(headG);
+    // 足（本体＋指の溝）と目（ビーズ＋キャッチライト）も各1メッシュへ
+    const mergePivot = (pivot, cast) => {
+      const parts = [];
+      for (const m of pivot.children) {
+        if (!m.isMesh) continue;
+        m.updateMatrix();
+        parts.push({ geo: m.geometry,
+          color: m.material.color.getHex(), matrix: m.matrix });
+      }
+      if (parts.length < 2) return;
+      pivot.clear();
+      const merged = mergePartsIndexed(parts, _penguinVertexMat);
+      merged.castShadow = cast;
+      pivot.add(merged);
+    };
+    for (const foot of feet) mergePivot(foot, true);
+    for (const eye of eyes) mergePivot(eye, false);
   }
 
   let marker;
@@ -2177,7 +2258,7 @@ function makeCat(i, breedIdx = 0, isLocal = false, detail = true) {
 // 六角形の輪郭に沿った回転体風ジオメトリ。profile=[[半径倍率,y],...] を
 // 下から上へ積み、法線を滑らかにして「クッションの膨らみ」にする。
 // capTop=true で上面をドーム状に閉じ、平面UV（足あとテクスチャ用）を張る。
-function hexProfileGeometry(radius, profile, capTop = false, dome = 0, seg = 0) {
+function hexProfileGeometry(radius, profile, capTop = false, dome = 0, seg = 0, capRing = true) {
   // 周方向を分割し、角を丸めた六角形（クッションの膨らみ）にする。
   // 辺の中央は少し膨らみ、角はなめらかに回る（タイル数が多いので
   // 分割数は見た目と頂点数のバランスで18、ソフトウェア描画では12）
@@ -2214,7 +2295,7 @@ function hexProfileGeometry(radius, profile, capTop = false, dome = 0, seg = 0) 
     const [topRf, topY] = profile[profile.length - 1];
     // 上面ドームを中間リングでなめらかに閉じる
     const capBase = ringStart.length - 1;
-    for (const shrink of [0.52]) {
+    for (const shrink of capRing ? [0.52] : []) {
       addRing(topRf, topY + dome * (1 - shrink * shrink), shrink);
       stitch(ringStart.length - 2);
     }
@@ -2249,8 +2330,10 @@ function cloudTextures() {
   if (_cloudTexes) return _cloudTexes;
   _cloudTexes = [31, 733, 2917].map((seed0) => {
     const cv = document.createElement("canvas");
-    cv.width = 1024; cv.height = 512;
+    cv.width = SOFTWARE_GL ? 512 : 1024;
+    cv.height = SOFTWARE_GL ? 256 : 512;
     const ctx = cv.getContext("2d");
+    if (SOFTWARE_GL) ctx.scale(0.5, 0.5);
     let seed = seed0;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     // 塊の配置: 下段の大きな塊＋上段の盛り上がり＋小さな子雲
@@ -3164,6 +3247,7 @@ class CatSurvivalGame {
       container.clientWidth || window.innerWidth || 390,
       container.clientHeight || window.innerHeight || 700));
     this.qualityWarmUntil = performance.now() + 2500;
+    this.renderer.info.autoReset = false; // 1フレーム分（影・深度・合成）を数える
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.shadowFrame = 0;
@@ -3379,10 +3463,14 @@ class CatSurvivalGame {
     ];
     const nearSeg = SOFTWARE_GL ? 12 : 18;
     const farSeg = SOFTWARE_GL ? 6 : 12;
+    // 遠層は断面のリング数も減らす（画面上で小さく、輪郭の差は出ない）。
+    // タイル1144枚が三角形の大半を占めるため、ここが効く
+    const tileProfileFar = [[0.66, -0.36], [0.975, 0.12], [0.9, 0.32]];
+    const tileTopProfileFar = [[0.88, -0.11], [1.0, 0.02], [0.8, 0.145]];
     this.tileGeoNear = hexProfileGeometry(TILE_SIZE, tileProfile, true, 0, nearSeg);
-    this.tileGeoFar = hexProfileGeometry(TILE_SIZE, tileProfile, true, 0, farSeg);
+    this.tileGeoFar = hexProfileGeometry(TILE_SIZE, tileProfileFar, true, 0, farSeg, false);
     this.tileTopGeoNear = hexProfileGeometry(TILE_SIZE * 0.9, tileTopProfile, true, 0.05, nearSeg);
-    this.tileTopGeoFar = hexProfileGeometry(TILE_SIZE * 0.9, tileTopProfile, true, 0.05, farSeg);
+    this.tileTopGeoFar = hexProfileGeometry(TILE_SIZE * 0.9, tileTopProfileFar, true, 0.05, farSeg, false);
     const tileGeo = this.tileGeoFar;
     const tileTopGeo = this.tileTopGeoFar;
     // 層ごとにタイル数が違う（下ほど広い）
@@ -3579,6 +3667,7 @@ class CatSurvivalGame {
       }
       this.boats = mergePartsIndexed(boatParts, naturalVertexMat(), true);
       this.boats.frustumCulled = false;
+      this.boats.userData.noDepth = true;
       this.scene.add(this.boats);
     }
     // 漂う光粒（アンビエント）: 大小2層＋花びら
@@ -4043,7 +4132,9 @@ class CatSurvivalGame {
     //  遠景 = 空シェーダー・虹・遠景浮島群・大きな雲スプライト・鳥の群れ
     //  中景 = 立体雲・浮島/塔（モデル）・巨大ペンギン・ペンギンバルーン・鳥
     //  近景 = 漂う結晶と岩・光粒・花びら・金の魚
-    this.scene.add(makeFarIslands());
+    const farIslands = makeFarIslands();
+    farIslands.userData.noDepth = true; // 遠景は背景深度でぼける側
+    this.scene.add(farIslands);
     // 遠景シルエット円筒（山並み・ランドマーク、フォグで溶ける）
     {
       const ring = new THREE.Mesh(
@@ -4142,6 +4233,7 @@ class CatSurvivalGame {
       }
       this.orbitDecor = mergePartsIndexed(parts, naturalVertexMat(), true, true);
       this.orbitDecor.frustumCulled = false;
+      this.orbitDecor.userData.noDepth = true;
       this.scene.add(this.orbitDecor);
     }
     // インスタンシング装飾: 雲海の綿雲(90個)と漂う花びら/星(260個)を
@@ -4151,8 +4243,8 @@ class CatSurvivalGame {
       let dseed = 4242;
       const drnd = () => (dseed = (dseed * 16807) % 2147483647) / 2147483647;
       const dummy = new THREE.Object3D();
-      const puffGeo = cachedGeo("cloudPuff", () => new THREE.SphereGeometry(1, 14, 10));
-      const puffCount = SOFTWARE_GL ? 30 : 90;
+      const puffGeo = cachedGeo("cloudPuff", () => new THREE.SphereGeometry(1, 10, 7));
+      const puffCount = SOFTWARE_GL ? 16 : 90;
       const puffs = new THREE.InstancedMesh(puffGeo,
         addSubsurface(new THREE.MeshStandardMaterial({ color: 0xffffff,
           roughness: 1, metalness: 0, envMapIntensity: 0.35 }), 0.18), puffCount);
@@ -4170,9 +4262,10 @@ class CatSurvivalGame {
         puffs.setColorAt(i, new THREE.Color(puffCols[i % 4]));
       }
       puffs.frustumCulled = false;
+      puffs.userData.noDepth = true;
       const petalGeo = cachedGeo("petalInst",
         () => new THREE.OctahedronGeometry(1, 0));
-      const petalCount = SOFTWARE_GL ? 80 : 260;
+      const petalCount = SOFTWARE_GL ? 40 : 260;
       const petals = new THREE.InstancedMesh(petalGeo,
         addSubsurface(new THREE.MeshStandardMaterial({ color: 0xffffff,
           roughness: 0.72, metalness: 0, envMapIntensity: 0.5 }), 0.2), petalCount);
@@ -4191,6 +4284,7 @@ class CatSurvivalGame {
         petals.setColorAt(i, new THREE.Color(petalCols[i % 6]));
       }
       petals.frustumCulled = false;
+      petals.userData.noDepth = true;
       this.decorInst = new THREE.Group();
       this.decorInst.add(puffs, petals);
       this.decorPuffs = puffs;
@@ -4202,7 +4296,7 @@ class CatSurvivalGame {
     // ソフトウェアGLでは分割数と本数だけを落とし、草そのものは残す。
     {
       const bladePos = [], bladeNor = [], bladeCol = [], bladeIdx = [];
-      const bladeSegs = SOFTWARE_GL ? 2 : 4;
+      const bladeSegs = 2; // 束の本数と密度は維持し、1本の分割だけ減らす（草は三角形の最大要因）
       // 1インスタンスに6本の束。向きと倒れをずらして草むららしくする
       for (const [bAng, bTilt, bH] of [[0, 0.1, 1], [1.25, 0.3, 0.86],
           [2.2, 0.34, 0.82], [3.4, 0.22, 0.94], [4.3, 0.26, 0.9],
@@ -4251,6 +4345,7 @@ class CatSurvivalGame {
             "#endif");
       };
       this.grassMat.customProgramCacheKey = () => "nekoten-grass1";
+      const _grassTmpColor = new THREE.Color();
       let gseed = 777;
       const grnd = () => (gseed = (gseed * 16807) % 2147483647) / 2147483647;
       const dummy = new THREE.Object3D();
@@ -4258,7 +4353,7 @@ class CatSurvivalGame {
         const outer = this.game.tiles.filter((tile) =>
           tile.layer === layer && hexNorm(tile.q, tile.r) >= LAYER_RADII[layer] - 1);
         const allTiles = this.game.tiles.filter((tile) => tile.layer === layer);
-        const count = SOFTWARE_GL ? 1700 : 2600;
+        const count = SOFTWARE_GL ? 800 : 2600;
         const grass = new THREE.InstancedMesh(bladeGeo, this.grassMat, count);
         grass.userData.fullCount = count;
         for (let i = 0; i < count; i++) {
@@ -4267,7 +4362,7 @@ class CatSurvivalGame {
           const onOuter = grnd() < 0.42;
           const pool = onOuter ? outer : allTiles;
           const tile = pool[(grnd() * pool.length) | 0];
-          const c = tileCenter(tile.q, tile.r);
+          const c = tile; // tile.x/z は中心座標（オブジェクト生成を避ける）
           const radial = Math.hypot(c.x, c.z) || 1;
           const out = onOuter ? 0.3 + grnd() * 0.65
             : (grnd() - 0.5) * 1.35;
@@ -4284,10 +4379,11 @@ class CatSurvivalGame {
           dummy.scale.set(0.95 + grnd() * 0.55, sc, 1);
           dummy.updateMatrix();
           grass.setMatrixAt(i, dummy.matrix);
-          grass.setColorAt(i, new THREE.Color().setHSL(
+          grass.setColorAt(i, _grassTmpColor.setHSL(
             0.27 + grnd() * 0.05, 0.38 + grnd() * 0.16, 0.36 + grnd() * 0.14));
         }
         grass.frustumCulled = false;
+        grass.userData.noDepth = true; // 深度プリパスでは床の深度で足りる
         grass.castShadow = false;
         grass.receiveShadow = true;
         grass.renderOrder = 1;
@@ -4350,6 +4446,7 @@ class CatSurvivalGame {
       bird.userData = { wl, wr, phase: Math.random() * 9,
         rad: 23 + Math.random() * 17, h: 2 + Math.random() * 12,
         speed: 0.045 + Math.random() * 0.04, dir: i % 3 === 2 ? -1 : 1 };
+      bird.userData.noDepth = true;
       this.birds.push(bird);
       this.scene.add(bird);
     }
@@ -4415,6 +4512,7 @@ class CatSurvivalGame {
       dress.rotation.y = i * 1.3;
       island.add(dress);
       if (dress.userData.spinner) this.spinners.push(dress.userData.spinner);
+      island.traverse((m) => { if (m.isMesh) m.castShadow = false; });
       island.position.set(...fallbackSpots[i]);
       island.scale.setScalar(1.3);
       island.userData.baseY = island.position.y;
@@ -4628,8 +4726,9 @@ class CatSurvivalGame {
     for (const [a, b, sag] of garlands) this.scene.add(makeBunting(a, b, sag));
   }
   refreshModels() {
+    // ペンギンは手続き生成で最初から完成形なので作り直さない
+    // （12羽＋名前プレートの再生成はタイトル表示中の長いタスクになる）
     this._depthHiddenDirty = true;
-    this.spawnCats();
     this.addPropModels();
   }
   spawnCats(detailAll = true) {
@@ -5003,6 +5102,7 @@ class CatSurvivalGame {
     }
   }
   renderScene(focus, now) {
+    this.renderer.info.reset();
     if (!this.composer) {
       this.renderer.render(this.scene, this.camera);
       return;
@@ -5017,6 +5117,8 @@ class CatSurvivalGame {
       // ソフトウェアGLは深度プリパスを省き、カラーグレーディングだけ残す。
       u.uMaxBlur.value = SOFTWARE_GL ? 0
         : (QUALITY.dofBlur[this.qualityLevel] ?? 0);
+      // ぼかし無効の品質段階では全画面パス自体を止める
+      this.dofPass.enabled = u.uMaxBlur.value > 0;
       if (u.uMaxBlur.value > 0 && this.depthTarget && this.depthMaterial) {
         // 透明/スプライトの一覧は場面構成が変わった時だけ作り直す
         // （毎フレームのtraverseと配列生成をなくす）
@@ -5025,7 +5127,8 @@ class CatSurvivalGame {
           this.scene.traverse((o) => {
             const mats = o.material
               ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
-            if (o.isSprite || mats.some((m) => m.transparent))
+            if (o.isSprite || o.userData.noDepth
+                || mats.some((m) => m.transparent))
               this._depthHidden.push(o);
           });
           this._depthHiddenDirty = false;
@@ -5055,8 +5158,8 @@ class CatSurvivalGame {
   }
   qualityPixelRatio(w, h) {
     if (SOFTWARE_GL) {
-      const desired = [0.62, 0.62, 0.62, 0.55, 0.48][this.qualityLevel] ?? 0.62;
-      const areaCap = Math.sqrt(165000 / Math.max(1, w * h));
+      const desired = [0.55, 0.55, 0.55, 0.5, 0.44][this.qualityLevel] ?? 0.55;
+      const areaCap = Math.sqrt(110000 / Math.max(1, w * h));
       return Math.min(desired, areaCap);
     }
     const level = Math.max(0, Math.min(4, this.qualityLevel));
@@ -5099,7 +5202,7 @@ class CatSurvivalGame {
     this.qualityLevel = level;
     this._lastResizeLevel = -1; // 解像度を再適用させる
     const shadowSize = SOFTWARE_GL
-      ? [512, 512, 512, 384, 320][level]
+      ? [384, 384, 384, 320, 256][level]
       : QUALITY.shadowSize[level];
     if (this.sun && this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -5764,7 +5867,7 @@ class CatSurvivalGame {
     // 悪化したら1段だけ下げて3秒待ち、安定が2回続いたら1段上げて8秒待つ
     // （頻繁な切り替えで画質がちらつかないようにする）
     const nowMs = performance.now();
-    if (rawDt > 0.001 && rawDt < 0.25 && nowMs > this.qualityWarmUntil
+    if (rawDt > 0.001 && rawDt < 2 && nowMs > this.qualityWarmUntil
         && !document.hidden) {
       this.frameTimes[this.frameTimeIdx] = rawDt * 1000;
       this.frameTimeIdx = (this.frameTimeIdx + 1) % this.frameTimes.length;
@@ -5773,7 +5876,7 @@ class CatSurvivalGame {
       this.frameCount++;
       this.qualityT += frameDt;
       if ((this.qualityT > 1.6 && this.frameCount >= 60)
-          || this.frameAcc > 3) {
+          || this.frameAcc > 1.2) {
         const avgFps = this.frameCount / Math.max(this.frameAcc, 0.001);
         const sorted = Array.from(
           this.frameTimes.slice(0, this.frameTimeCount)).sort((a, b) => a - b);
@@ -5787,7 +5890,8 @@ class CatSurvivalGame {
           if ((p95 > 21 || avgFps < 47) && this.qualityLevel < 4) {
             this.qualityLevel++;
             this.qualityGoodWindows = 0;
-            this.qualityCooldownUntil = nowMs + 3000;
+            // 極端に重い時は待たずに次の段階へ（発熱・低性能機の救済）
+            this.qualityCooldownUntil = nowMs + (p95 > 60 ? 700 : 3000);
             this.applyQuality();
           } else if (p95 < 13.8 && avgFps > 57
               && this.qualityLevel > minQuality) {
@@ -7610,7 +7714,7 @@ function initPreview() {
   if (previewRenderer) return;
   try {
   previewRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  previewRenderer.setPixelRatio(SOFTWARE_GL ? 0.85 :
+  previewRenderer.setPixelRatio(SOFTWARE_GL ? 0.6 :
     Math.min(window.devicePixelRatio, 2));
   previewRenderer.setSize(230, 190);
   previewRenderer.domElement.style.width = "100%";
@@ -7633,8 +7737,8 @@ function initPreview() {
   const sun = new THREE.DirectionalLight(0xffe3bd, 3.0);
   sun.position.set(3, 5, 4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(SOFTWARE_GL ? 384 : 1024,
-    SOFTWARE_GL ? 384 : 1024);
+  sun.shadow.mapSize.set(SOFTWARE_GL ? 256 : 1024,
+    SOFTWARE_GL ? 256 : 1024);
   sun.shadow.camera.left = -2.2; sun.shadow.camera.right = 2.2;
   sun.shadow.camera.top = 2.6; sun.shadow.camera.bottom = -1;
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 14;
@@ -7693,7 +7797,8 @@ let iconRendering = false;
 (function previewLoop(now) {
   requestAnimationFrame(previewLoop);
   if (!previewRenderer || !previewCat || iconRendering) return;
-  if ((previewFrame++ & 1) === 1 && previewHop <= 0) return;
+  // ソフトウェアGLではプレビューを4フレームに1回だけ描く（試合描画を優先）
+  if ((previewFrame++ & (SOFTWARE_GL ? 3 : 1)) !== 0 && previewHop <= 0) return;
   if (screen !== "title" && screen !== "lobby") { previewLastNow = now; return; }
   // 回転ホップは実時間で進める（低fpsでも後ろ向きのまま固まらない）
   const previewDt = previewLastNow
@@ -7817,7 +7922,13 @@ function renderBreedIcons() {
     [1.58, 0.82], // ヒナ: ニット帽のポンポンまで中心を上げる
   ];
   let next = 0;
-  const idle = (fn) => window.setTimeout(fn, SOFTWARE_GL ? 30 : 0);
+  // アイコン描画（生成＋描画＋webp化）は空き時間に1種ずつ。
+  // タイトルのアニメーションやタップ応答を塞がない
+  const idle = (fn) => {
+    if (window.requestIdleCallback)
+      window.requestIdleCallback(fn, { timeout: 900 });
+    else window.setTimeout(fn, SOFTWARE_GL ? 30 : 16);
+  };
   const step = () => {
     if (next >= BREEDS.length) return;
     const i = next++;
