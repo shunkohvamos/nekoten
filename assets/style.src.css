@@ -756,7 +756,7 @@
         .room-btn { min-height: 46px; padding: 7px 13px; font-size: 15px; white-space: nowrap; }
         .room-note { font-size: 11px; line-height: 15px; margin-top: 6px; }
         .name-row { margin-bottom: 7px; }
-        #player-name { padding: 5px 10px; font-size: 15px; }
+        #player-name { padding: 5px 10px; font-size: 16px; }
         .keypad button { min-height: 40px; font-size: 18px; }
         .stats { font-size: 12.5px; min-height: 0; }
         /* ロビー・結果も横幅を使って低く */
@@ -1051,7 +1051,7 @@
         .room-card { padding: 9px 12px 8px; border-radius: 20px; }
         .room-title { font-size: 15px; margin-bottom: 6px; }
         .name-row { margin-bottom: 7px; }
-        #player-name { padding: 5px 10px; font-size: 15px; }
+        #player-name { padding: 5px 10px; font-size: 16px; }
         .code-cells span { height: 44px; font-size: 23px; }
         .room-btn { min-height: 44px; }
         .room-note { font-size: 11px; line-height: 15px; margin-top: 6px; }
@@ -1080,7 +1080,7 @@
         .room-card { padding: 8px 12px 7px; }
         .room-title { font-size: 14.5px; margin-bottom: 5px; }
         .name-row { margin-bottom: 6px; }
-        #player-name { padding: 4px 10px; font-size: 14.5px; }
+        #player-name { padding: 4px 10px; font-size: 16px; }
         .code-cells span { height: 40px; font-size: 21px; }
         .room-btn { min-height: 40px; font-size: 14.5px; }
         .room-note { font-size: 10.5px; line-height: 14px; margin-top: 5px; }
