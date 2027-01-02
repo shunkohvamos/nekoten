@@ -7361,7 +7361,12 @@ const game = new CatSurvivalGame(stage, {
   const syncViewport = () => {
     const vv = window.visualViewport;
     if (!vv || !rootEl) return;
-    rootEl.style.height = Math.round(vv.height) + "px";
+    const h = Math.round(vv.height);
+    // 高さが変わっていないのに書き込むとresize/scrollが連鎖して
+    // メインスレッドを塞ぐため、変化した時だけ反映する
+    if (Math.abs((syncViewport._h ?? -1) - h) < 2) return;
+    syncViewport._h = h;
+    rootEl.style.height = h + "px";
     queueResize();
     // キーボードで表示領域が縮んだら、入力中のカードを可視範囲へ寄せ直す
     const ae = document.activeElement;
@@ -7373,7 +7378,6 @@ const game = new CatSurvivalGame(stage, {
   };
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", syncViewport);
-    window.visualViewport.addEventListener("scroll", syncViewport);
   }
   // 回転直後はvisualViewportの値が遅れて確定することがあるため追い同期する
   window.addEventListener("resize", () => {
